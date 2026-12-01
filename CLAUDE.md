@@ -35,6 +35,9 @@ of experience with AoC in Java, Scala, Python and Rust.
   `data2025/` holds only examples from the statements and is committed.
 - `Examples2025` is a separate library, so `lake build` does not check it. After changing
   shared code, run `just examples`. Each file there has its own `namespace`.
+- Proofs about a day go in `DayNNVerified.lean`, which imports `DayNN.lean` and does not
+  change it. A hidden property of the input is a `Prop` hypothesis, checked by a `Bool`
+  function proved sound, like `Gap` and `hasGap` in `Day01Verified.lean`.
 
 ## Lean pitfalls on this toolchain
 
@@ -51,7 +54,20 @@ of experience with AoC in Java, Scala, Python and Rust.
 - `#guard` runs in the interpreter and cannot do `IO`.
 - `Nat` subtraction truncates. `%` on `Int` behaves like `rem_euclid`.
 - Pure code can move past a timer: wrap it with `IO.lazyPure` when measuring.
-- `mvcgen` is deprecated in favour of `vcgen`.
+- `mvcgen` is deprecated in favour of `vcgen`, which is experimental here and needs
+  `set_option experimental.vcgen true`. They use different APIs. `vcgen` uses `Std.WP`:
+  `apply Id.of_run_eq_wp h` (pass `h`, or unification goes wrong), invariants as plain
+  functions such as `fun pref suff out => …`. `mvcgen` uses `Std.Do`: `Id.of_wp_run_eq`,
+  `⇓`, `⌜⌝` and `mleave`.
+- `omit [...] in` goes before the docstring. After it, it is a parse error.
+- `#print axioms` in another file reads the last `lake build`, so a stale `.olean` can show
+  `sorryAx` for a finished proof. Rebuild first.
+- With `autoImplicit`, a typo or a missing `open` turns an unknown name into an implicit
+  variable, and the error says "Function expected" instead of "unknown identifier".
+- `decide` gets stuck on anything that builds a `HashMap`, and `native_decide` adds an axiom.
+  Check such examples with `#guard`.
+- Core has no `List.Subperm` lemmas and no `List.Perm.prod_eq`, only `List.Perm.prod_nat` and
+  `sum_nat`. For pigeonhole arguments, `List.Nodup.length_le_of_subset` is enough.
 - `Std.Internal.Parsec` works but is internal, so its API may change.
 - On macOS, `sed` does not support `\b`. Use `perl` for that.
 
@@ -69,4 +85,6 @@ of experience with AoC in Java, Scala, Python and Rust.
 - `MaxHeapVerified.lean` proves the heap correct for `Nat`, and `MaxHeapVerifiedOrd.lean` for
   any `[Std.TransOrd α] [Inhabited α]`. A structure with `deriving Ord` does not get
   `Std.TransOrd`, so the generic proofs do not apply to it without proving that instance.
+  `Day01Verified.lean` does it for `Frequency`: first a `compare_def` equation, proved with
+  `show instOrdX.ord a b = _`, `cases` and `Ordering.then_eq`, since `rfl` does not prove it.
 - No generator for new days: they are created by hand, on purpose.

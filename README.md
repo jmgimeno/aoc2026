@@ -31,6 +31,8 @@ permanent reference.
 
 ```text
 Aoc2026/            2026 solutions
+  DayNN.lean        one file per day
+  DayNNVerified.lean  proofs about a day's solution, for some days
   Util/Parse.lean   input reading and parsing
   Util/Solution.lean  the common shape of a day
   Util/Grid.lean    two-dimensional grids and positions
@@ -56,7 +58,7 @@ Run them from the project root.
 
 | Command | What it does |
 | --- | --- |
-| `just build` | Builds the 2026 solutions and checks their `#guard` tests |
+| `just build` | Builds the 2026 solutions and checks their `#guard` tests and proofs |
 | `just run day01` | Prints the answers of a day, using `data/day01.txt` |
 | `just test` | Runs the tests that read input files |
 | `just examples` | Builds `Examples2025`, including its proofs |
@@ -188,11 +190,25 @@ From then on, the tests protect the solution against later changes to shared cod
 
 ## Proofs
 
-`Examples2025/Day01Part1Verified.lean`, `Examples2025/Day01Part2Verified.lean` and
-`Examples2025/Day05Verified.lean` show the difference between computing an answer and proving
-it correct.
+Some files prove code correct instead of only testing it. Each one imports the code it is
+about, so the theorems are about the code that actually runs, and `lake build` checks them.
 
-The two day 1 files import `Day01.lean`, so their theorems are about the solution that
-actually runs. `Day05Verified.lean` still verifies a separate model of `merge`. In all of
-them, neither the parsers nor the link between a specification and the puzzle statement are
-proved.
+| File | What it proves |
+| --- | --- |
+| `Aoc2026/Util/MaxHeapVerified.lean` | Every operation of `MaxHeap` keeps the heap property and the elements, for `Nat` |
+| `Aoc2026/Util/MaxHeapVerifiedOrd.lean` | The same, for any type with a lawful order (`Std.TransOrd`) |
+| `Aoc2026/Day01Verified.lean` | Both parts of 2026 day 1 return the answer the statement asks for |
+| `Examples2025/Day01Part1Verified.lean` | Part 1 of 2025 day 1 equals a simpler specification |
+| `Examples2025/Day01Part2Verified.lean` | Part 2 of 2025 day 1 equals a click-by-click simulation |
+| `Examples2025/Day05Verified.lean` | Merging ranges keeps the covered points, on a separate model of `merge` |
+
+`Day01Verified.lean` also shows how to deal with the hidden properties of AoC inputs. The
+statement asks for the three most and least frequent values, which is only well defined if
+there is no tie at the boundary. The file states that property as `Gap`, and proves that
+when it holds, `part1` and `part2` equal the product of any answer the statement allows.
+`hasGap` checks the property on an input, with a proof that the check is sound. It holds for
+the statement's example, checked with `#guard`, and it was checked by hand on the real
+input, which cannot be published.
+
+None of the proofs cover the parsers, and the link between a specification and the puzzle
+statement is always read, not proved.
