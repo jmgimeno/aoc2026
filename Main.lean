@@ -4,7 +4,8 @@ open Aoc2026
 
 /-- One entry per solved day, for example `("day01", Day01.solution)`. -/
 def days : List (String × Solution) := [
-  ("day01", Day01.solution)
+  ("day01", Day01.solution),
+  ("day02", Day02.solution)
 ]
 
 def main : List String → IO UInt32

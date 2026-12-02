@@ -41,6 +41,8 @@ def main : IO UInt32 := do
   let outcomes := #[
     ← check "2026 day01 part1" "data/day01.txt" "239018234" Day01.solution.part1,
     ← check "2026 day01 part2" "data/day01.txt" "136246968" Day01.solution.part2,
+    ← check "2026 day02 part1" "data/day02.txt" "3485" Day02.solution.part1,
+    ← check "2026 day02 part2" "data/day02.txt" "6013" Day02.solution.part2,
     ← check "2025 day01 part1" "data2025/day01.txt" "3" Examples2025.Day01.solution.part1,
     ← check "2025 day01 part2" "data2025/day01.txt" "6" Examples2025.Day01.solution.part2,
     ← check "2025 day04 part1" "data2025/day04.txt" "13" Examples2025.Day04.solution.part1,
