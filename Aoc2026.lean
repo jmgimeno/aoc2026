@@ -9,3 +9,4 @@ import Aoc2026.Util.MaxHeapVerifiedOrd
 import Aoc2026.Day01
 import Aoc2026.Day01Verified
 import Aoc2026.Day02
+import Aoc2026.Day03
