@@ -51,6 +51,10 @@ of experience with AoC in Java, Scala, Python and Rust.
   expression, even in an unused `match` branch. Only timing catches this, not tests.
   For an array of arrays, update the inner one with `outer.modify i (·.push x)`: reading it
   with `[i]!` and writing it back with `set!` copies it on every update.
+- `Array` operations do not fuse: each `filter` or `filterMap` in a chain builds a new array.
+  To count or test, use `countP`, `any` or `all`, which allocate nothing. On day 3 this made
+  part 2 about 25% faster. A linear `contains` on short sorted arrays (about 12 elements) was
+  faster than `binSearchContains`.
 - Two ways to get a wrong answer silently: `a[i]!` out of bounds prints a panic but keeps
   running with the default value, and `(-1 : Int).toNat` is `0`, a valid index.
 - `deriving Ord` compares fields in declaration order. `binSearchContains` on an array
