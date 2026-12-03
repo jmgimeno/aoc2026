@@ -13,6 +13,11 @@ of experience with AoC in Java, Scala, Python and Rust.
   messages and documentation.
 - Teach rather than solve. Explain idioms and trade-offs, relate them to Rust or Scala, and
   let the owner write the puzzle solutions unless they ask otherwise.
+- Read the puzzle statement as context, but give no hints or approaches. When the owner asks
+  for feedback on an idea, answer about that idea, with questions where possible. Write the
+  solution only when they ask for it.
+- Part 2 of a puzzle is only visible when logged in. Fetch the page with `curl` and the
+  `AOC_COOKIE` from `.env`, sent only to adventofcode.com, without printing the cookie.
 - When they are planning or asking questions, answer and experiment in a scratch directory.
   Change the repo only when they ask for it, and commit only when they ask for it.
 - Verify claims about Lean on the pinned toolchain before stating them. The API changes
@@ -44,6 +49,15 @@ of experience with AoC in Java, Scala, Python and Rust.
 - `Array` only updates in place when the reference is unique. Keeping the old value in a
   loop copies the whole array on every write. So does mentioning it later in the same
   expression, even in an unused `match` branch. Only timing catches this, not tests.
+  For an array of arrays, update the inner one with `outer.modify i (·.push x)`: reading it
+  with `[i]!` and writing it back with `set!` copies it on every update.
+- Two ways to get a wrong answer silently: `a[i]!` out of bounds prints a panic but keeps
+  running with the default value, and `(-1 : Int).toNat` is `0`, a valid index.
+- `deriving Ord` compares fields in declaration order. `binSearchContains` on an array
+  sorted by another order gives wrong answers without any error.
+- `zipIdx` gives `(element, index)`, the reverse of Rust's `enumerate`. `List.inter` does not
+  exist in core. `Array.getD` takes a default of the element type, `Option.getD` one of the
+  type inside the `Option`.
 - Tuples have no `Ord` instance: use a structure with `deriving Ord`.
 - A definition must come before its uses in the file. There are no forward declarations.
 - `Lean.RBMap` is deprecated: use `Std.TreeMap`. `HashMap.empty` does not exist: use `{}` or
