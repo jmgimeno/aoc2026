@@ -94,17 +94,17 @@ With `shift = 0`, the default, these are the grid-aligned squares of part 1.
 With side `d > 0`, the other corners are `(x + d, y + shift)` to the right, `(x - shift,
 y + d)` downwards, and `(x + d - shift, y + d + shift)` opposite. They all come after
 `(x, y)` in reading order exactly when `d > 0` and `shift ≥ 0`, so each square is counted
-from one corner only. The sides `d` are the distances that appear both to the right in row
-`y + shift` and downwards in column `x - shift`. Requires `0 ≤ shift ≤ x`, so that no corner
-falls to the left of the map. -/
+from one corner only. Each tree to the right in row `y + shift` gives a side `d`, and the
+other two corners are checked with `isTree`. Requires `0 ≤ shift ≤ x`, so that no corner
+falls to the left of the map.
+
+`countP` counts without building intermediate arrays, unlike a chain of `filter`s followed
+by `size`. `isTree` searches linearly: the columns are short, and on the real input a binary
+search was slower. -/
 def Forest.squaresFrom (f : Forest) (x y : Int) (shift : Int := 0) : Nat :=
-  let right := (f.xsInRow.getD (y + shift).toNat #[]).filterMap fun x' =>
-    if x' > x then some (x' - x) else none
-  let down := (f.ysInColumn.getD (x - shift).toNat #[]).filterMap fun y' =>
-    if y' > y then some (y' - y) else none
-  right.filter (down.contains ·)
-    |>.filter (fun d => f.isTree (x + d - shift) (y + d + shift))
-    |>.size
+  (f.xsInRow.getD (y + shift).toNat #[]).countP fun x' =>
+    let d := x' - x
+    d > 0 && f.isTree (x - shift) (y + d) && f.isTree (x + d - shift) (y + d + shift)
 
 /-- The number of grid-aligned squares with a tree at each of their four corners. -/
 def Forest.part1 (f : Forest) : Nat := Id.run do
