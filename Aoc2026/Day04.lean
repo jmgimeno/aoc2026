@@ -42,25 +42,31 @@ def pairwiseDisjoint : List (Array Nat) → Bool
   | [] => true
   | a :: rest => rest.all (disjoint a) && pairwiseDisjoint rest
 
-/-- Whether repeating some `d` instructions can produce the barcode. The positions of each
-color are taken modulo `d`, and no two colors may share a remainder. A color may have several
-remainders, and a remainder with no color takes any instruction. -/
-def Pattern.repeatsWith (p : Pattern) (d : Nat) : Bool :=
-  pairwiseDisjoint (allColors.map fun c => (p.positions c).map (· % d))
+/-- Whether repeating some `d` instructions can produce a barcode, given the positions of
+each of its colors. The positions are taken modulo `d`, and no two colors may share a
+remainder. A color may have several remainders, and a remainder with no color takes any
+instruction. -/
+def repeatsWith (positions : List (Array Nat)) (d : Nat) : Bool :=
+  pairwiseDisjoint (positions.map fun ps => ps.map (· % d))
 
 /-- The fewest instructions that produce the barcode. `d = p.size` always works, because
 then every position has its own remainder, so the value after the loop is only reached by
-an empty barcode, which needs `0`. -/
+an empty barcode, which needs `0`.
+
+The positions of the colors do not depend on `d`, so they are computed once, before the
+loop. Lean does not cache calls to pure functions: computing them inside `repeatsWith` made
+part 2 take about 7 s instead of about 60 ms. -/
 def Pattern.fewestInstructions (p : Pattern) : Nat := Id.run do
+  let positions := allColors.map p.positions
   for d in [1:p.size + 1] do
-    if p.repeatsWith d then
+    if repeatsWith positions d then
       return d
   return p.size
 
 def part1 (patterns : Array Pattern) : Nat :=
   patterns.foldl (· + ·.fewestInstructions) 0
 
-/-- The lines are one long barcode: brute force, applying part 1 to their concatenation. -/
+/-- The lines are one long barcode: part 1 applied to their concatenation. -/
 def part2 (patterns : Array Pattern) : Nat :=
   Pattern.fewestInstructions (patterns.foldl (· ++ ·) #[])
 
