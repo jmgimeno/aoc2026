@@ -23,6 +23,10 @@ of experience with AoC in Java, Scala, Python and Rust.
 - Verify claims about Lean on the pinned toolchain before stating them. The API changes
   quickly, and memory of older versions is often wrong.
 - Separate what was tested from what was not.
+- To measure performance without touching the repo, make a `lake` project in the scratch
+  directory with `require aoc2026 from "<path to the repo>"` and a `lean_exe`, and time
+  each piece wrapped in `IO.lazyPure`. Times from the interpreter (`#eval`) are not
+  comparable to compiled code.
 
 ## Conventions
 
@@ -57,6 +61,14 @@ of experience with AoC in Java, Scala, Python and Rust.
   To count or test, use `countP`, `any` or `all`, which allocate nothing. On day 3 this made
   part 2 about 25% faster. A linear `contains` on short sorted arrays (about 12 elements) was
   faster than `binSearchContains`.
+- Lean does not cache calls to pure functions, and does not move them out of a loop.
+  Compute what does not depend on the loop variable before the loop. On day 4,
+  recomputing the positions of each color for every `d` made part 2 take 7 s instead of
+  60 ms. Only timing catches this, not tests.
+- Dot notation does not see through an `abbrev`: it uses the inferred type. With
+  `abbrev Pattern := Array CharPattern`, `(xs ++ ys).fewestInstructions` looks for
+  `Array.fewestInstructions`. Write `Pattern.fewestInstructions (xs ++ ys)` or annotate the
+  type.
 - Two ways to get a wrong answer silently: `a[i]!` out of bounds prints a panic but keeps
   running with the default value, and `(-1 : Int).toNat` is `0`, a valid index.
 - `deriving Ord` compares fields in declaration order. `binSearchContains` on an array
