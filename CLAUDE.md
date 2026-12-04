@@ -40,6 +40,8 @@ of experience with AoC in Java, Scala, Python and Rust.
   `data2025/` holds only examples from the statements and is committed.
 - `Examples2025` is a separate library, so `lake build` does not check it. After changing
   shared code, run `just examples`. Each file there has its own `namespace`.
+- Analysis, comments and ideas to explore about a puzzle go in `docs/DayNN-Topic.md`, in
+  Markdown, such as `docs/Day04-FFT.md`. Write one only when the owner asks for it.
 - Proofs about a day go in `DayNNVerified.lean`, which imports `DayNN.lean` and does not
   change it. A hidden property of the input is a `Prop` hypothesis, checked by a `Bool`
   function proved sound, like `Gap` and `hasGap` in `Day01Verified.lean`.

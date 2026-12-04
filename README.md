@@ -20,6 +20,12 @@ permanent reference.
 | `#[test]` with the puzzle input | `check` in `Tests.lean` |
 | `downloader` crate | `Downloader.lean` |
 
+## Notes
+
+`docs/` holds Markdown documents about the puzzles: analysis, comments, and ideas to explore
+that are not part of the code. Each one is named after its day, such as `Day04-FFT.md`,
+which explains how day 4 relates to the Fast Fourier Transform.
+
 ## Requirements
 
 - [elan](https://github.com/leanprover/elan), which installs the Lean version pinned in
@@ -42,6 +48,7 @@ Aoc2026/            2026 solutions
 Aoc2026.lean        imports every module of the library
 Main.lean           runs one day and prints its answers
 Examples2025/       reference ports of the 2025 solutions, some with proofs
+docs/               notes on the puzzles, in Markdown
 data/               real puzzle inputs (git-ignored)
 data2025/           statement examples used by the 2025 ports
 Downloader.lean     input downloader
