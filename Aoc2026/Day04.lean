@@ -29,37 +29,37 @@ def parseInput (input : String) : Except String (Array Pattern) :=
 
 /-! ## Part 1 -/
 
-/-- The positions where color `c` can be read. -/
-def Pattern.positions (p : Pattern) (c : Color) : Array Nat :=
-  p.zipIdx.filterMap fun (cp, i) => if cp == some c then some i else none
+/-- The positions that have a color, with that color, in order. -/
+def Pattern.known (p : Pattern) : Array (Nat × Color) :=
+  p.zipIdx.filterMap fun (cp, i) => cp.map (i, ·)
 
-/-- Whether two arrays have no element in common. -/
-def disjoint (a b : Array Nat) : Bool :=
-  a.all (!b.contains ·)
+/-- Whether repeating some `d` instructions can produce a barcode, given its known colors.
+Each remainder modulo `d` may hold only one color: `seen[r]` is the color found so far with
+remainder `r`, and a second, different color rejects `d` at once. A remainder with no color
+takes any instruction.
 
-/-- Whether no two arrays of the list have an element in common. True for an empty list. -/
-def pairwiseDisjoint : List (Array Nat) → Bool
-  | [] => true
-  | a :: rest => rest.all (disjoint a) && pairwiseDisjoint rest
-
-/-- Whether repeating some `d` instructions can produce a barcode, given the positions of
-each of its colors. The positions are taken modulo `d`, and no two colors may share a
-remainder. A color may have several remainders, and a remainder with no color takes any
-instruction. -/
-def repeatsWith (positions : List (Array Nat)) (d : Nat) : Bool :=
-  pairwiseDisjoint (positions.map fun ps => ps.map (· % d))
+`seen` is not shared, so `set!` updates it in place. `seen[r]!` cannot fail, because
+`r < d`. -/
+def repeatsWith (known : Array (Nat × Color)) (d : Nat) : Bool := Id.run do
+  let mut seen : Array (Option Color) := Array.replicate d none
+  for (i, c) in known do
+    let r := i % d
+    match seen[r]! with
+    | none => seen := seen.set! r (some c)
+    | some c' => if c' != c then return false
+  return true
 
 /-- The fewest instructions that produce the barcode. `d = p.size` always works, because
 then every position has its own remainder, so the value after the loop is only reached by
 an empty barcode, which needs `0`.
 
-The positions of the colors do not depend on `d`, so they are computed once, before the
-loop. Lean does not cache calls to pure functions: computing them inside `repeatsWith` made
-part 2 take about 7 s instead of about 60 ms. -/
+The known colors do not depend on `d`, so they are computed once, before the loop. Lean
+does not cache calls to pure functions: computing them for every `d` made part 2 take about
+7 s instead of about 60 ms. -/
 def Pattern.fewestInstructions (p : Pattern) : Nat := Id.run do
-  let positions := allColors.map p.positions
+  let known := p.known
   for d in [1:p.size + 1] do
-    if repeatsWith positions d then
+    if repeatsWith known d then
       return d
   return p.size
 
