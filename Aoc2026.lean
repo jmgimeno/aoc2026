@@ -1,5 +1,6 @@
 -- This module serves as the root of the `Aoc2026` library.
 -- Import modules here that should be built as part of the library.
+import Aoc2026.Util.Color
 import Aoc2026.Util.Parse
 import Aoc2026.Util.Solution
 import Aoc2026.Util.Grid
@@ -10,3 +11,4 @@ import Aoc2026.Day01
 import Aoc2026.Day01Verified
 import Aoc2026.Day02
 import Aoc2026.Day03
+import Aoc2026.Day04
