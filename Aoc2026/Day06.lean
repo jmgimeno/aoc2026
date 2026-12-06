@@ -146,6 +146,21 @@ def ringPoint (k s i : Nat) : Point :=
   [⟨0, 0⟩, ⟨1, 0⟩, ⟨2, 0⟩, ⟨2, 1⟩, ⟨2, 2⟩, ⟨1, 2⟩, ⟨0, 2⟩, ⟨0, 1⟩]
 #guard (List.range 4).map (ringPoint 1 2) == [⟨1, 1⟩, ⟨2, 1⟩, ⟨2, 2⟩, ⟨1, 2⟩]
 
+/-- Whether `coords` places the graph as an `n` × `n` grid: every light has a position
+with `0 ≤ x, y < n`, no two share one, and connected lights are one step apart. -/
+def Graph.isGridPlacement (g : Graph) (coords : HashMap Nat Point) : Bool :=
+  let n := g.neighbours.size.sqrt
+  let points := coords.fold (init := ({} : HashSet Point)) fun acc _ p => acc.insert p
+  coords.size == g.neighbours.size && points.size == coords.size &&
+    g.neighbours.toList.all fun (l, ns) =>
+      match coords[l]? with
+      | none => false
+      | some p =>
+        0 ≤ p.x && p.x < n && 0 ≤ p.y && p.y < n &&
+          ns.all fun m => match coords[m]? with
+            | none => false
+            | some q => (p.x - q.x).natAbs + (p.y - q.y).natAbs == 1
+
 /-- The coordinates of every light in the grid, relative to one of its corners: the
 corner is `(0, 0)` and the grid covers `0 ≤ x, y < n`. Which corner, and which of its
 sides is the `x` axis, is arbitrary: the smallest IDs are taken, and the orientation is
@@ -159,8 +174,10 @@ corner next to the light at `(k, k - 1)` of the ring outside it, and goes first 
 the light next to `(k + 1, k - 1)`, so it has the same orientation. When the side is odd,
 the last grid is a single light, with no corners.
 
-`none` if the graph is not a square grid: the number of lights is not a square, or a ring
-does not close, or a corner is not where the walk expects it. -/
+The walk does not check what it finds: `isGridPlacement` checks the result once, at the
+end, whatever went wrong on the way. So `none` if the graph is not a square grid: the number
+of lights is not a square, the walk cannot go on, or the coordinates it gives are not a
+placement of the grid. -/
 def Graph.gridCoords (g : Graph) : Option (HashMap Nat Point) := Id.run do
   let total := g.neighbours.size
   let n := total.sqrt
@@ -197,8 +214,6 @@ def Graph.gridCoords (g : Graph) : Option (HashMap Nat Point) := Id.run do
     let mut prev := start
     let mut cur := start
     for i in [0:steps] do
-      if i % (s - 1) == 0 && degree cur != 2 then
-        return none
       let p := ringPoint k s i
       coords := coords.insert cur p
       lightAt := lightAt.insert p cur
@@ -207,26 +222,9 @@ def Graph.gridCoords (g : Graph) : Option (HashMap Nat Point) := Id.run do
       let some next := next? | return none
       prev := cur
       cur := next
-    if cur != start || coords.size != (n * n - s * s) + steps then
-      return none
     for l in ring do
       alive := alive.erase l
-  return some coords
-
-/-- Whether `coords` places the graph as an `n` × `n` grid: every light has a position
-with `0 ≤ x, y < n`, no two share one, and connected lights are one step apart. -/
-def Graph.isGridPlacement (g : Graph) (coords : HashMap Nat Point) : Bool :=
-  let n := g.neighbours.size.sqrt
-  let points := coords.fold (init := ({} : HashSet Point)) fun acc _ p => acc.insert p
-  coords.size == g.neighbours.size && points.size == coords.size &&
-    g.neighbours.toList.all fun (l, ns) =>
-      match coords[l]? with
-      | none => false
-      | some p =>
-        0 ≤ p.x && p.x < n && 0 ≤ p.y && p.y < n &&
-          ns.all fun m => match coords[m]? with
-            | none => false
-            | some q => (p.x - q.x).natAbs + (p.y - q.y).natAbs == 1
+  if g.isGridPlacement coords then some coords else none
 
 /-- The eight orientations of a square: the four rotations by a quarter turn, `(x, y) ↦
 (-y, x)`, each with or without a flip, `(x, y) ↦ (-x, y)`. -/
