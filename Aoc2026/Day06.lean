@@ -123,6 +123,8 @@ structure Point where
   deriving Repr, BEq, Hashable
 
 instance : ToString Point := ⟨fun p => s!"{p.x},{p.y}"⟩
+instance : Add Point := ⟨fun p q => ⟨p.x + q.x, p.y + q.y⟩⟩
+instance : Sub Point := ⟨fun p q => ⟨p.x - q.x, p.y - q.y⟩⟩
 
 /-- The neighbours of `l` that are in `alive`. -/
 def Graph.neighboursIn (g : Graph) (alive : HashSet Nat) (l : Nat) : Array Nat :=
@@ -161,7 +163,9 @@ the last grid is a single light, with no corners.
 does not close, or a corner is not where the walk expects it. -/
 def Graph.gridCoords (g : Graph) : Option (HashMap Nat Point) := Id.run do
   let total := g.neighbours.size
-  let some n := (List.range (total + 1)).find? (fun s => s * s == total) | return none
+  let n := total.sqrt
+  if n * n != total then
+    return none
   let mut alive : HashSet Nat := g.neighbours.fold (init := {}) fun acc l _ => acc.insert l
   let mut coords : HashMap Nat Point := {}
   let mut lightAt : HashMap Point Nat := {}
@@ -248,8 +252,8 @@ def Graph.locate (g : Graph) (anchors : List (Nat × Point)) (target : Nat) : Op
   let (first, firstAt) ← anchors.head?
   let p ← coords[first]?
   let placements := orientations.filterMap fun orient =>
-    let shift : Point := ⟨firstAt.x - (orient p).x, firstAt.y - (orient p).y⟩
-    let place (q : Point) : Point := ⟨(orient q).x + shift.x, (orient q).y + shift.y⟩
+    let shift := firstAt - orient p
+    let place (q : Point) : Point := orient q + shift
     let fits := anchors.all fun (l, pos) => coords[l]?.map place == some pos
     if fits then some place else none
   match placements with
