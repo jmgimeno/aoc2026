@@ -247,6 +247,124 @@ right-hand sides: the vector equations of the first table, without separating th
 Lean solution first eliminated each axis on its own, and doing it once took part 2 from
 about 49 ms to about 27 ms.
 
+#### Which lines determine `X`
+
+The elimination can also keep track of where each row comes from: every row starts as one
+line of the input, and each step adds a multiple of another row. Following those multiples
+gives `X` as a combination of input lines:
+
+```text
+X = Σ λᵢ · (line i)
+```
+
+Since the 795 equations are independent, this combination is unique: no other set of lines
+gives `X`. On the input it turned out to be very large:
+
+| | |
+| --- | --- |
+| Lines with `λᵢ ≠ 0` | 599 of 795 |
+| … of which `at` | 76 |
+| … of which offset | 252 |
+| … of which `between` | 271 |
+| Values of `\|λᵢ\|` | `1, 1/2, 1/4, …, 1/128` |
+
+Two of the lines are the ones found by hand in attempts 3 and 5, with opposite signs:
+
+```text
+ −1   FRJKTS is -112,-25 from X
+ +1   FRJKTS is -112,-25 from JCKFKF
+```
+
+Subtracting them gives `X − JCKFKF = 0`, the equation of attempt 5. The other 597 lines
+together fix `JCKFKF`. Every multiplier is a power of two, because the only divisions come
+from midpoints: each level of `between` halves a contribution, and `1/128` means some
+position reaches `X` through seven nested midpoints.
+
+So `X` is not hidden behind a small trick. Most of the input is needed to place it, which
+explains why no step-by-step search could get there, and why the repeated and undefined
+names that looked like noise in part 1 are essential here.
+
+#### Checking the rounding assumption
+
+The solution treats `between` as an exact midpoint, while the statement's midpoint rounds
+when the distance is odd. The two only agree when the sum of the two ends is even. Once the
+system is solved, that can be checked on every `between` whose three names are determined:
+
+| | |
+| --- | --- |
+| `between` lines | 341 |
+| … with all three names determined | 133 |
+| … with an odd sum on either axis | 0 |
+
+On every rule where it can be checked, the exact midpoint and the rounded one are the same
+point. But that is not all the rules `X` depends on:
+
+| `between` lines in the combination for `X` | |
+| --- | --- |
+| All | 271 |
+| With all three names determined: checked, all even | 75 |
+| With some name not determined: cannot be checked | 196 |
+
+The 196 unchecked lines mention names whose positions the input does not fix. Their
+undetermined parts cancel out in the combination for `X`, but whether each of their sums is
+even depends on those free positions, so the input alone cannot settle it. With the
+statement's rounding, each of those lines could be off by half a unit, and in principle the
+`X` would move.
+
+So the assumption is supported, not proved: it holds on every rule where it can be tested,
+and the answer it gives was accepted. A solution that took rounding into account would have
+to treat every midpoint as two possible equations, which is no longer a linear system.
+
+### Could a search have solved it?
+
+Part 1 was a search, so it is natural to ask whether a cleverer search could avoid the
+linear system. Three kinds of search were tried on the input, against the system:
+
+| Method | How it works | Names located | `X` |
+| --- | --- | --- | --- |
+| Forwards (part 1) | From the bases of each rule | 245 | no |
+| Both directions (attempt 4) | Any rule where only one name is unknown | 316 | no |
+| Relative positions | Union-find with offsets, see below | 316 | no |
+| Linear system (attempt 6) | Gauss–Jordan elimination | 612 | yes |
+
+The relative search is the strongest of the three. It does not need absolute positions,
+only distances: every name is kept as a root plus an offset in a union-find structure, and
+the fixed points join a component of their own.
+
+- `Y is dx,dy from B` joins the components of `Y` and `B`.
+- `Z is between A and B` joins the third name to the component of the other two, as soon as
+  two of the three are in the same component.
+
+It ends with 372 separate components and no contradictions, but `X` is not in the component
+of the fixed points.
+
+The reason is structural. Every step of a search uses one equation, and only when that
+equation leaves a single unknown, or a single unknown relative to an existing component.
+Some groups of equations fix their unknowns together while none of them can be used alone:
+
+```text
+P is at 4,0     P is between A and B     →  A + B = 8
+Q is at 6,0     Q is between A and C     →  A + C = 12
+R is at 7,0     R is between B and C     →  B + C = 14
+```
+
+Each `between` has two unknowns, and no offset relates any two of `A`, `B` and `C`, so a
+search never makes a step. Together, though, adding the first two equations and subtracting
+the third gives `2·A = 6`, so `A = 3`, `B = 5` and `C = 9`. That is a combination of
+equations, which is what elimination does. On the input, 612 − 316 = 296 names need some
+combination like this, and `X` is one of them.
+
+Other kinds of search do not help either:
+
+- **Guessing values and checking them.** The system has 98 free unknowns per axis, so a
+  guess would have to fix many coordinates at once.
+- **Searching for combinations of equations** that cancel the unknowns works, but done
+  systematically it is Gaussian elimination under another name.
+
+In general, a search solves the systems that can be put in triangular form, where each
+equation brings in a single new unknown. Part 1, and the 316 names above, are like that.
+Part 2 is not, so it needs a method that combines equations.
+
 ### The solution in Lean
 
 `Aoc2026/Day07.lean` does Gauss–Jordan elimination over `Rat`, which is in core on Lean
@@ -257,8 +375,8 @@ about 49 ms to about 27 ms.
 - `eliminate` reduces each new equation by the existing pivots, makes its first name a new
   pivot, and removes that pivot from the other pivot equations.
 - A name is determined when its pivot equation mentions no other name.
-- `between` is treated as an exact midpoint. That holds for this input, where every sum of
-  two ends is even, but it is an assumption, written in the docstring.
+- `between` is treated as an exact midpoint. It is an assumption, written in the docstring,
+  and checked as far as the input allows in "Checking the rounding assumption" above.
 
 Since the statement has no example for part 2, the guards use a small made-up input where
 `X` can only be found by combining equations, and check that the solver finds the same

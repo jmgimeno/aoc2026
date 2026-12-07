@@ -167,7 +167,8 @@ def Equation.divide (e : Equation) (c : Rat) : Equation :=
   { coeffs := e.coeffs.map fun _ v => v / c, rhsX := e.rhsX / c, rhsY := e.rhsY / c }
 
 /-- Each line as an equation. A `between` is taken as an exact midpoint,
-`2·z − a − b = (0, 0)`: on the input no sum of the two ends is odd. -/
+`2·z − a − b = (0, 0)`, ignoring the rounding of the statement. On the input, every sum
+of two ends that can be checked is even: see `docs/Day07-Analysis.md`. -/
 def ParsedLocation.equation : ParsedLocation → Equation
   | .at name p => ⟨({} : HashMap String Rat).insert name 1, p.x, p.y⟩
   | .offset name d base =>
