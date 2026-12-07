@@ -69,6 +69,10 @@ of experience with AoC in Java, Scala, Python and Rust.
   `abbrev Pattern := Array CharPattern`, `(xs ++ ys).fewestInstructions` looks for
   `Array.fewestInstructions`. Write `Pattern.fewestInstructions (xs ++ ys)` or annotate the
   type.
+- In `do` notation, `return` inside a `match` arm, even one bound with `let x ← match …`,
+  leaves the whole function, not just the arm. Use `pure` for the value of the arm. Tests
+  rarely catch it: on day 7 it would only have skipped other rules and the memo update.
+- `"+17".toInt?` is `none`, while `"-17".toInt?` works. Drop a leading `+` before parsing.
 - Two ways to get a wrong answer silently: `a[i]!` out of bounds prints a panic but keeps
   running with the default value, and `(-1 : Int).toNat` is `0`, a valid index.
 - `deriving Ord` compares fields in declaration order. `binSearchContains` on an array
