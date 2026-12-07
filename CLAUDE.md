@@ -44,8 +44,17 @@ of experience with AoC in Java, Scala, Python and Rust.
   `data2025/` holds only examples from the statements and is committed.
 - `Examples2025` is a separate library, so `lake build` does not check it. After changing
   shared code, run `just examples`. Each file there has its own `namespace`.
-- Analysis, comments and ideas to explore about a puzzle go in `docs/DayNN-Topic.md`, in
-  Markdown, such as `docs/Day04-FFT.md`. Write one only when the owner asks for it.
+- When the owner asks for it, usually once both parts of a day are solved, write
+  `docs/DayNN-Analysis.md`. Do not offer it unprompted. It records how the solution was
+  found: the ideas tried and why they failed, what the input showed and which assumptions
+  were checked against it, the alternatives considered, with the estimate or measurement
+  that settled each one, and a final section on what carries over to other puzzles. Base it on what was actually done,
+  and say so when part of it is reconstructed from the code and the commits.
+- In those notes, quote only what the explanation needs: counts and statistics of the input,
+  single rules when the argument is about them, never the input or a large part of it.
+  Plots derived from the input are shifted so that they do not show real positions.
+- Other notes explore a single topic, such as `docs/Day04-FFT.md`. Write those only when the
+  owner asks for them.
 - Proofs about a day go in `DayNNVerified.lean`, which imports `DayNN.lean` and does not
   change it. A hidden property of the input is a `Prop` hypothesis, checked by a `Bool`
   function proved sound, like `Gap` and `hasGap` in `Day01Verified.lean`.
