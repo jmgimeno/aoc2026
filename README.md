@@ -23,8 +23,9 @@ permanent reference.
 ## Notes
 
 `docs/` holds Markdown documents about the puzzles: analysis, comments, and ideas to explore
-that are not part of the code. Each one is named after its day, such as `Day04-FFT.md`,
-which explains how day 4 relates to the Fast Fourier Transform.
+that are not part of the code. Each one is named after its day: `DayNN-Analysis.md`
+explains how a day was solved and what its input showed, and other notes explore a topic,
+such as `Day04-FFT.md`, which relates day 4 to the Fast Fourier Transform.
 
 ## Requirements
 
