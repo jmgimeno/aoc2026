@@ -26,7 +26,10 @@ of experience with AoC in Java, Scala, Python and Rust.
 - To measure performance without touching the repo, make a `lake` project in the scratch
   directory with `require aoc2026 from "<path to the repo>"` and a `lean_exe`, and time
   each piece wrapped in `IO.lazyPure`. Times from the interpreter (`#eval`) are not
-  comparable to compiled code.
+  comparable to compiled code. A repeated call that mentions none of the loop's variables
+  may be computed only once, and a value already computed earlier in `main` may be
+  reused. On day 8, 1000 calls of `part2` took 2 µs. Time such a call in its own
+  `lean_exe`, before anything else computes it.
 
 ## Conventions
 
@@ -58,6 +61,10 @@ of experience with AoC in Java, Scala, Python and Rust.
 - Proofs about a day go in `DayNNVerified.lean`, which imports `DayNN.lean` and does not
   change it. A hidden property of the input is a `Prop` hypothesis, checked by a `Bool`
   function proved sound, like `Gap` and `hasGap` in `Day01Verified.lean`.
+- To prove that a recursion ends without proving a helper correct, check the helper's result
+  when the function runs: `if h : bounds then recurse else none`, with `decreasing_by`
+  using `h`. On day 8, `origin` checks the bounds that `stepOf` returns. When the binary
+  search was replaced with a formula, no proof had to change.
 
 ## Lean pitfalls on this toolchain
 
@@ -98,6 +105,14 @@ of experience with AoC in Java, Scala, Python and Rust.
 - `Except` has no `BEq`, so write `(x).toOption == some y` in `#guard`.
 - `#guard` runs in the interpreter and cannot do `IO`.
 - `Nat` subtraction truncates. `%` on `Int` behaves like `rem_euclid`.
+- A `Nat` too big for a machine word switches to big-number arithmetic, which allocates. On
+  day 8, a binary search over `[1, p]` with `p` near `10^14` took 20 µs per call, 60 times
+  more than a closed formula. The likely cause, not measured on its own: its first rounds
+  square numbers near `10^28`. Keep bounds tight before squaring. `Nat.sqrt` is in core:
+  it is the floor square root, and uses no axioms.
+- `omega` only handles linear arithmetic, but it treats a product such as `k * k` as an
+  unknown. Expand nonlinear terms into a sum of such products first, with `Nat.add_mul` and
+  `Nat.mul_add`, as in `two_mul_le` on day 8.
 - Pure code can move past a timer: wrap it with `IO.lazyPure` when measuring.
 - `mvcgen` is deprecated in favour of `vcgen`, which is experimental here and needs
   `set_option experimental.vcgen true`. They use different APIs. `vcgen` uses `Std.WP`:
