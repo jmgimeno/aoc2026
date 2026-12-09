@@ -63,6 +63,26 @@ Rows and columns hold about 12 trees each, which decided two implementation deta
   A single `countP` over the row allocates nothing, and made part 2 about 25% faster.
 - **A linear search beats a binary one.** Checking whether a tree is at a position uses
   `contains` on the column. With about 12 sorted elements, `binSearchContains` was slower.
+- **A grid of flags was faster, and not adopted.** A flat array of `width * height` cells
+  makes the tree check constant time. It took part 2 from 7.2 ms to 4.8 ms, and building it
+  cost about 30 µs. It was left out because it adds a second representation of the trees,
+  and indices computed by hand, where an out-of-bounds read gives a default value silently.
+
+The times are for part 2, compiled, on the real input, averaged over 50 runs, in a separate
+benchmark that copied the search:
+
+| Version | Time per run |
+| --- | --- |
+| `filterMap` and `filter`, the first version | ~9.9 ms |
+| `countP`, linear `contains` | ~7.3 ms |
+| `countP`, `binSearchContains` | ~8.4 ms |
+| `countP`, a grid of flags | ~4.8 ms |
+
+The whole program takes about 60 ms, nearly all of it start-up, so none of these changes is
+visible from outside. The first attempt to time the grid's construction printed 0 µs,
+most likely because the compiler computed it only once for the whole loop; that was not
+confirmed. Building from a slightly different forest on each iteration gave a believable
+figure.
 
 ## What carries over
 
@@ -71,3 +91,5 @@ Rows and columns hold about 12 trees each, which decided two implementation deta
 - **Distrust symmetry until you check it.** `x` and `y` looked symmetric, and were not.
   The statement's examples caught it at once.
 - **Measure before choosing a fancier structure.** For a dozen elements, a linear scan won.
+- **A faster structure is not always worth it.** The grid of flags saved a third of a few
+  milliseconds, and cost a second representation that could disagree with the first.
