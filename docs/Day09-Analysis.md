@@ -1,0 +1,514 @@
+# Day 9: deducing a circuit, first locally, then by search
+
+The input is a sketch of a mainboard on a grid. Each tile is an obstruction (`#`), a
+damaged trace whose shape is unknown (`.`), or one of six trace shapes: `|`, `-` and the
+four corners `F`, `7`, `L` and `J`. Every trace connects in exactly two directions.
+
+- **Part 1** asks for the print time of the board after deducing every damaged trace whose
+  shape is forced by its neighbours.
+- **Part 2** adds that all traces form a single closed loop, and asks for the print time of
+  the fully repaired board.
+
+The print time of a trace is a base time per shape (2, 3, 5, 7, 11 and 13 microseconds)
+multiplied by a position factor, `1 + row + 1000 · column`, counting from 0. Obstructions
+and undeduced traces add nothing.
+
+This note follows what was done in the session, in order, including the attempts that did
+not work and the measurements that decided each step. The measurements were made with
+instrumented copies of the code in a scratch `lake` project, compiled, never in the
+interpreter.
+
+## The input
+
+| | |
+| --- | --- |
+| Size | 140 × 140, 19,600 cells |
+| Obstructions | 584 |
+| Cells the loop must visit | 19,016 |
+| Damaged traces in the input | 13,225 |
+| Damaged traces left after part 1 | 1,853 |
+| Local deduction | 19 scans |
+
+Two thirds of the cells of the loop are damaged in the input, and part 1 deduces all but
+1,853 of them. Part 2 is about those.
+
+## Representation
+
+### From `Option Tile` to a plain `Grid Tile`
+
+The first idea was a `Grid (Option Tile)`, with `none` for the obstructions. Two problems
+came up when discussing it:
+
+- `Grid.get?` already returns `none` off the board, so reading a cell would give an
+  `Option (Option Tile)`: off the board, damaged, or a tile. Correct, but easy to misread.
+- Using `none` for obstructions would leave damaged traces without a value of their own,
+  and the statement treats the two differently.
+
+The decision was a `Grid Tile`, with `obstruction` and `damaged` as two more constructors of
+`Tile`. Every cell has exactly one value, and the only `Option` is the one from the edge of
+the board.
+
+The corner shapes are named after the directions they connect (`downRight` for `F`,
+`downLeft` for `7`, `upRight` for `L`, `upLeft` for `J`), which reads better in a `match`
+than the characters. `Tile.ofChar?` and `Tile.toChar` convert in both directions, and a
+`ToString Tile` lets the `ToString` of `Grid` print a whole board, which the guards use to
+compare boards with the statement's pictures.
+
+### No `Board` structure, but a name
+
+The owner wanted no wrapper type. `abbrev Board := Grid Tile` keeps the project's
+convention, `Board.parse` and `instance : FromStr Board`, without one. The cost is the
+pitfall recorded in `CLAUDE.md`: dot notation does not see through an `abbrev`, so
+`board.foo` looks for `Grid.foo`. That is why `deduceLocal board` and `printTime board` are
+plain functions, not `Board.` methods.
+
+### A parser that can fail on top of one that cannot
+
+`Grid.parse` takes a `Char → α`, a total function: it checks that all rows have the same
+length, but it cannot report a character that is not a tile. Three options were
+considered: change `Grid.parse` (shared code), map unknown characters to some tile
+(quiet), or parse in two steps. The solution does the last:
+
+```lean
+let chars ← Grid.parse id input
+let cells ← chars.cells.mapM fun c => …  -- Tile.ofChar?, or throw
+return { chars with cells }
+```
+
+`mapM` in `Except` is Rust's `collect::<Result<Vec<_>, _>>()` or Scala's `traverse`.
+
+A Lean pitfall showed up in a guard: `(·.width, ·.height)` is not
+`fun b => (b.width, b.height)`. Each `·` is a separate argument, so it is a function of two
+arguments.
+
+## Part 1: local deduction
+
+### The loop around the rule
+
+The plan was fixed before the rule itself:
+
+- **Scan the board** and try to deduce each damaged cell from its neighbours.
+- **Write each deduction at once,** so later cells in the same scan already see it. This is
+  sound only if every deduction is certain: then nothing deduced is ever wrong, and the
+  order of the scan cannot change the final board.
+- **Repeat until a scan deduces nothing.** Each productive scan turns at least one damaged
+  cell into a trace, and nothing turns back, so the number of damaged cells plus one is
+  enough scans. A `for` over that bound with a `break` needs no termination proof.
+- **Count deductions instead of comparing boards.** Comparing the new board with the old
+  one would keep the old one alive, and every `set` would copy the whole array. A counter
+  per scan avoids it.
+
+On the input, the loop stops after 19 scans, far below the bound of 13,226.
+
+### Why four neighbours are enough
+
+Traces only connect up, down, left and right, so whether a cell connects in a direction
+depends only on the neighbour in that direction. One call of `deduce` is local. The
+deduction as a whole is not: a cell learns from a damaged neighbour only once that
+neighbour has been deduced, and the repeated scans carry that information further away.
+
+Whether local deduction plus the fixpoint finds everything that can be deduced locally was
+argued, not proved. A damaged neighbour could only rule out or force a connection to the
+current cell if all its own remaining shapes agreed on it. Since the six shapes are exactly
+the six pairs of directions, that happens only when the neighbour has two possible
+directions left, and then it is itself deduced, and the next scan sees it.
+
+### The rule: a big `match` or an analysis
+
+The owner proposed writing a big `match` from the examples, then filling in the cases the
+input reached. It was rejected for three reasons:
+
+- **The number of cases.** Matching on the four neighbours' tiles gives 9⁴ = 6,561 cases
+  (the edge plus 8 tiles each). Reducing each neighbour to what it says about its direction
+  first leaves 3⁴ = 81, but that reduction is already the analysis.
+- **The input does not give answers.** It shows which cases occur, not the right shape for
+  each, so every case would still have to be decided by reasoning.
+- **A catch-all hides mistakes.** A `| _ => none` would make every forgotten case count as
+  "not deducible", and the total would just come out lower.
+
+The examples were kept as tests instead: the guards compare the whole deduced board with
+the statement's pictures, so a wrong cell shows up directly.
+
+### Intersecting shapes, not directions
+
+Each neighbour says one of three things about its direction:
+
+| Neighbour | What it says |
+| --- | --- |
+| Off the board | does not connect |
+| Obstruction | does not connect |
+| Damaged | unknown yet |
+| Trace that points back | connects |
+| Trace that does not point back | does not connect |
+
+The owner's first formulation was an intersection of allowed directions. A single set of
+directions only records what is forbidden, and loses what is required, which is what a
+trace pointing back says. The rule works over **shapes**: start with the six, let each
+neighbour that knows something keep only the shapes that agree, and deduce when exactly one
+is left.
+
+In the code, `neighbourSays` returns an `Option Bool` (connects, does not, unknown),
+`candidates` folds the four directions over `shapes` with a `filter`, and `deduce` matches
+`#[t]`, an array literal pattern. Two guards check that each shape connects exactly two
+directions and that no two shapes connect the same pair.
+
+An inconsistent board would leave a cell with no shape. `deduce` returns `none` for both
+"no shape" and "several shapes", on the assumption that the input is consistent. It was
+checked: none of the 1,853 cells left after part 1 has zero candidates, and all have two or
+more.
+
+## Part 2: one loop through every trace
+
+### Starting from part 1
+
+Part 2 keeps the rule "every trace connects in exactly two directions" and adds "a single
+loop". Adding a rule can only rule out boards, so every deduction of part 1 is still
+forced, and part 2 can start from `deduceLocal`. The owner first proposed calling `part1`,
+but it returns a `Nat`, not a board. That led to renaming the function: first to
+`deduceAllPart1`, then, on the owner's choice, to `deduceLocal`, which says what it does
+rather than where it is used.
+
+### The contract
+
+`part2 board = printTime (deduceGlobal (deduceLocal board))`, with these decisions:
+
+- `deduceGlobal` receives a board where nothing more can be deduced locally.
+- The repair is assumed to be unique: the statement speaks of "the" repair. Two repairs with
+  the same print time would be possible in principle, so the assumption comes from the
+  statement, not from the total.
+- `Solution.of` needs a total `part2`, so a failure panics, as `get!` did on day 8.
+  Returning an `Except` was possible, since `Except` has a `ToString`, but it would print
+  the answer as `ok: 662985`.
+- "Done" means no damaged trace and a single loop. Instead of trusting that by
+  construction, `isSingleLoop` checks it, and `part2` panics if the check fails. Since
+  `Tests.lean` runs `part2` on the input, the check also runs on the real board. The plan is
+  to remove it once `deduceGlobal` is trusted. It has not been removed yet.
+
+`isSingleLoop` checks three things: no damaged cell, every connection answered by the
+neighbour on that side, and a walk from one trace that comes back after visiting every
+trace. The guards include two loops side by side, a trace pointing off the board, and two
+nested loops in which every connection is answered, which only the last condition rejects.
+
+### A depth-first search along the loop
+
+The owner's design: walk along the loop from a known trace. On a known trace, follow it. On
+a damaged cell, try each possible shape, and backtrack when the walk reaches an
+impossibility. Several details were settled before writing it:
+
+- **The start.** The top-left cell is not necessarily a trace, since it can be an
+  obstruction, so the walk starts at the first known trace. The loop goes through all
+  traces, and it is a cycle, so either direction works.
+- **The choices come from `candidates`,** the filter extracted from `deduce`. So a chosen
+  shape never points off the board, into an obstruction or into a trace that does not point
+  back, and it always connects to the neighbours that point at it.
+- **Success** is coming back to the start after visiting every cell that is not an
+  obstruction.
+- **Backtracking with an undo log.** Keeping the board of each level would make it shared,
+  and every `set` would copy about 19,600 cells. Instead the board is threaded through the
+  calls in `StateM`. Each choice is `set`, followed, and set back to `damaged` if it fails,
+  and that undo is the whole log.
+- **Recursion first, an explicit stack only if needed.** The recursion is structural on a
+  `fuel` argument, one unit per cell, so Lean needs no termination proof. The final
+  solution nests about 19,016 calls, one per cell of the loop. That worked in compiled code
+  without a stack overflow.
+
+All the guards passed. On the input, the search had not finished after 120 s.
+
+### Measuring why it did not finish
+
+An instrumented copy, stopped after 3 million calls, gave:
+
+| | |
+| --- | --- |
+| Calls | 3 million in 405 ms |
+| Furthest cell reached | 2,365 of 19,016 |
+| Undos | 65,711 |
+
+| Cells walked past a choice before it was undone | 1–9 | 10–99 | 100–999 | 1,000–9,999 |
+| --- | --- | --- | --- | --- |
+| Undos | 2,884 | 30 | 62,676 | 121 |
+
+The steps were cheap, and the stack was not the problem. Wrong choices failed hundreds of
+cells after being made, so the search was exponential.
+
+Classifying the 11,463 failures:
+
+- **All of them** were the walk reaching a damaged cell with no candidate. None was a tile
+  not pointing back, and none was the loop closing too early.
+- **Every failing cell** was next to a choice on the path, not counting the cell the walk
+  came from, which is always next to it.
+- **In 94% of cases** that choice had been made more than 100 steps earlier.
+
+A first version of this measurement counted the previous cell as "the nearest choice". It
+was repeated without it, and the conclusion held.
+
+### First check: neighbours that run out of shapes
+
+A wrong choice had already left a neighbour with no shape. The walk only noticed when it
+came back to that cell. `neighboursPossible` checks, right after each choice, that every
+damaged neighbour still has a candidate.
+
+| | Without the check | With it |
+| --- | --- | --- |
+| Furthest cell reached in 3 million calls | 2,365 | 2,624 |
+| Undos | 65,711 | 197,752 |
+| Branches undone after 10–99 cells | 30 | 129,869 |
+| Branches undone after 100–999 cells | 62,676 | 36,527 |
+| Failures: no candidate | 11,463 | 0 |
+| Failures: loop closed too early | 0 | 29,438 |
+
+The failure it targeted disappeared, and branches became shorter, but a new kind took over.
+The walk came back to the start, closing a loop with more than 100 cells visited and more
+than 100 cells left outside. The probe counted in buckets, so only those lower bounds are
+known. The search did not finish.
+
+### The chain idea, measured and dropped
+
+The owner proposed keeping, for each chain of connected known traces, its two open ends, so
+that entering a chain tells at once where the walk comes out. Before writing it, the
+argument was:
+
+- Only the walk sets tiles, so the only chain that grows is the walk's own. The other
+  chains are segments of known traces with nothing to choose inside.
+- A jump would therefore save walking time, not branches.
+- With about 15 calls per branch, the gain was at most about 15 times.
+
+It was measured anyway, on the same search, with both versions stopped after 1 million
+choices. Building the table of 1,576 open ends took 10 ms.
+
+| | Without jumps | With jumps |
+| --- | --- | --- |
+| Time | 4,335 ms | 4,166 ms |
+| Calls | 20,109,451 | 13,874,937 |
+| Choices and undos | identical | identical |
+| Furthest cell | 2,858 | 2,858 |
+
+Calls fell by 31%, but time only by 4%. Following a known trace is very cheap, and the cost
+is in the choices: `candidates`, `neighboursPossible` and `set`.
+
+### The region check
+
+An invented example shows how a loop ends up closing too early:
+
+```text
+F----7
+|abF-J
+|cd|..
+|e@J..
+|.....
+```
+
+The pocket `a b c d` can only be entered through `@` or `e`. If `@` chooses `-` and the walk
+goes on to `e`, only one way in is left. A loop must enter the pocket and leave it, so no
+loop can contain it any more. Yet each pocket cell still has candidates, so
+`neighboursPossible` cannot see it. The walk may then cross the rest of the board for
+hundreds of cells before closing a loop without the pocket.
+
+The owner's rule was: after each choice, every region must have at least two openings. In
+the implementation it becomes simpler. Cells on the path already connect in both their
+directions, so the only ways into the rest of the board are the two ends of the walk: the
+cell it enters next, and the start. "Two openings" therefore means touching both ends. The
+rest of the loop is a single path between them, so all the unvisited cells must form one
+region. `reachable` checks exactly that: a search from the next cell, through connections
+that are still possible, must reach every unvisited cell and the start.
+
+The state of the search became a `Search` with the board and a `Grid Bool` of cells on the
+path, marked when the walk enters a cell and unmarked when it fails from there. The start is
+not marked, so the search can reach it.
+
+A `return true` inside the `for` over candidates leaves the whole `walk`, and skips the
+unmarking. That is the `return` pitfall recorded in `CLAUDE.md`, used on purpose: after a
+success there is nothing to undo. A comment in the code says so.
+
+**Result:** the search finished in about 23 s, and the answer was correct.
+
+### Where the 23 s went
+
+| | |
+| --- | --- |
+| Damaged cells entered | 3,537 |
+| Shapes tried | 4,366 |
+| Rejected by `neighboursPossible` | 250 |
+| Rejected by `reachable` | 579 |
+| Undone after walking on | 1,684 |
+| Calls to `reachable` | 4,116, 10,234 cells each on average |
+| One `reachable` over the whole board | about 10 ms |
+
+The search was no longer exponential in practice. About 4,400 shapes were tried for 1,853
+damaged cells. The time was in `reachable`: 86% of its calls only confirmed that nothing had
+changed.
+
+### Making `reachable` cheaper: flat indices
+
+`reachable` was rewritten to work on `Nat` indices into the flat arrays of the grids,
+instead of on `Pos`:
+
+- `neighbourIndex` gives the index of a neighbour, or `none` off the board. It relies on
+  `Grid` storing cells row by row, which the docstring states.
+- `Tile.opensTo` says whether a tile may connect in a numbered direction, with a direct
+  `match` instead of searching `connections`.
+
+| | `Pos` | `Nat` indices | Directions written out |
+| --- | --- | --- | --- |
+| One search over the whole board | about 10.3 ms | about 1.8 ms | about 2.2 ms |
+| Day 9 | about 22 s | about 4.2 s | — |
+
+The versions agreed on 600 calls, some with cells marked as on the path. Writing the four
+directions out by hand, instead of a `for` over them, was slower, because of the
+intermediate tuples, so the `for` stayed.
+
+### Calling `reachable` less: the ring of eight cells
+
+If the unvisited cells form one region and a cell `c` is marked, only the neighbours of `c`
+can be separated. If its open sides (N, E, S and W) stay joined through the corners between
+them, `c` was not a bottleneck and nothing was split. `mayHaveSplit` checks this on the ring
+of eight cells:
+
+- It answers `false` only when the open sides form at most one group.
+- With two groups or more it answers `true`. That means "it cannot tell", since a longer
+  detour outside the ring may still join them.
+
+So it never lets a split through.
+
+`walk` carries a `pending` flag: whether any cell marked since the last check may have
+split the region. `reachable` only runs when it is set. Since `pending` is an argument and
+not part of the state, going back restores it with no undo. It starts as `true`, so the
+first choice always runs the full search.
+
+| | Before | After |
+| --- | --- | --- |
+| Calls to `reachable` | 4,116 | 2,968 |
+| Checks avoided | — | 1,148 (28%) |
+| Shapes tried, and rejections by region | 4,366 and 579 | the same |
+| Day 9 | about 4.2 s | about 3.1 s |
+
+It avoided fewer checks than expected. 15,698 of the 28,663 cells the walk marks (55%) get
+"it cannot tell". The likely reason, not measured: most of the board is known traces, and
+two neighbouring known traces are only joined if they point at each other. Connectivity
+runs along the chains of traces, which meet far from the cell, outside its ring.
+
+### Bottlenecks one cell wide: measured, not adopted
+
+A bottleneck one cell wide can already be fatal before anything is split. If removing a cell
+`a` separates a part that contains neither end of the walk, the loop would have to enter
+that part and leave it, both times through `a`, which it can only cross once. Such cells are
+the articulation points of the graph of unvisited cells, and one depth-first search finds
+them all: Tarjan's algorithm, written iteratively in the probe.
+
+Applied on top of the current search:
+
+| | Current | With the rule |
+| --- | --- | --- |
+| Accepted choices | 3,537 | 2,006 |
+| Rejected at once by a bottleneck | — | 278 |
+| Undone after walking on | 1,684 | 153 |
+| Calls to `walk` | 28,664 | 20,148 |
+
+- **It is sound:** it never rejected a choice of the solution, 0 of 1,853.
+- **It prunes well:** 1,531 of the 1,684 choices undone today (91%) already had such a
+  bottleneck when they were made.
+- **Its cost is the problem.** One search over the whole board took about 7.9 ms in the
+  probe, four times `reachable`. It has to run on every choice, since a bottleneck appears
+  without anything being split, so `mayHaveSplit` cannot skip it. The estimate for
+  replacing `reachable` with it, about 2,300 searches against about 2,970, was at best a
+  small gain, perhaps 20%, after making it as cheap as `reachable`. That estimate was not
+  measured.
+
+The conclusion: with the current checks, the search almost never goes wrong. The time is in
+the checks, not in the branches. The day was left at about 3.1 s.
+
+## A side question: corners in a loop
+
+The owner asked whether the number of corners in a loop is always a multiple of four, and
+whether each kind appears equally often. Neither holds, as the counts show:
+
+| Board | `F` | `7` | `L` | `J` | Corners |
+| --- | --- | --- | --- | --- | --- |
+| `smallPart1` | 1 | 1 | 1 | 1 | 4 |
+| `sampleRepairedPart2` | 7 | 7 | 7 | 7 | 28 |
+| `largeRepairedPart2` | 12 | 13 | 13 | 12 | 50 |
+| The input, repaired | 2,996 | 3,009 | 3,009 | 2,996 | 12,010 |
+
+What is true:
+
+- **The number of corners is even,** since horizontal and vertical runs alternate.
+- **`#F = #J` and `#7 = #L`, always.**
+  - Each horizontal run starts at an `F` or `L` and ends at a `7` or `J`, so
+    `#F + #L = #7 + #J`.
+  - Each vertical run starts at an `F` or `7` and ends at an `L` or `J`, so
+    `#F + #7 = #L + #J`.
+  - Subtracting gives `#L = #7`, and then `#F = #J`.
+
+  The argument holds for any set of closed loops.
+- **For a single simple loop, the turns one way minus the turns the other way are 4.** So
+  there are `4 + 2 · (reflex corners)` corners. That is even, but not a multiple of 4. For
+  `largeRepairedPart2`, this gives 23 reflex corners, derived from the formula, not
+  counted.
+
+None of this was used in the solution. Whether a partial version (per row or per column)
+could prune the search was left as an open question.
+
+## Checks
+
+- **Parsing:** guards for tile conversion, round trips, sizes, unknown characters and
+  ragged rows.
+- **Part 1, piece by piece:** the position factor against the statement's bottom-right
+  example, `printTime` alone on the three complete boards, `deduceLocal` against the two
+  deduced boards of the statement, and `part1` on all examples.
+- **Part 2, piece by piece:** `printTime` on the repaired boards, `isSingleLoop` on positive
+  and negative boards, `deduceGlobal` against the two repaired boards of the statement, and
+  `part2` on all examples, including already-complete boards.
+- **On the input:** `isSingleLoop` accepts the repaired board, since `part2` runs it, and
+  `Tests.lean` checks both answers.
+- **Every optimization** was checked to keep the same search: the same shapes tried and the
+  same rejections, not only the same answer.
+
+## Not tried
+
+- **Incremental connectivity.** Each check recomputes connectivity from scratch over about
+  10,000 cells, while only a few cells change between checks. A structure that keeps the
+  regions between checks, or a cheaper test that understands chains rather than the ring of
+  eight cells, could remove most of the cost. This was the open question when the day was
+  left.
+- **A cheaper articulation search** replacing `reachable`, as estimated above.
+- **Why a search costs about 94 ns per cell.** Even with flat indices, 1.8 ms for about
+  19,000 cells is slow. The `for` over directions was ruled out. `[i]!` with its bounds
+  check, and `Array Bool` boxing each element, were the next suspects. Neither was
+  measured.
+- **Another order of choices.** The search decides cells in the order the walk meets them.
+  Deciding the most constrained cell first, anywhere on the board, was not tried.
+- **Propagation after each choice.** Running the local deduction after each choice, with an
+  undo log for everything it sets, was not tried.
+- **The corner counts** as a constraint during the search.
+- **Checking uniqueness.** The search stops at the first repair. Continuing to look for a
+  second one would confirm the assumption, at the cost of exploring the whole tree.
+- **An explicit stack.** It was not needed: the recursion, about 19,016 levels deep, did
+  not overflow in compiled code. The interpreter, which runs the guards, was only tested on
+  the small examples.
+- **Removing the `isSingleLoop` check** from `part2`, and measuring its cost.
+
+## What carries over
+
+- **Write the contract of each piece before the code.** What `deduce` returns and when,
+  what `deduceGlobal` receives, and what "done" means. Each decision was a sentence first,
+  and each sentence became a guard.
+- **Keep the examples as tests of the parts, not only of the total.** Comparing whole boards
+  with the statement's pictures tells which cell is wrong, not just that the total is off.
+- **Prefer a rule to a table.** 6,561 cases, or even 81, are harder to get right than one
+  filter over six shapes, and a catch-all hides what was forgotten.
+- **Intersect the right objects.** Over directions, "required" and "forbidden" need two
+  sets. Over shapes, one filter carries both.
+- **When a search does not finish, measure before adding ideas.** Where failures happen,
+  and how far from the choice that caused them, pointed to each check in turn. The chain
+  idea was measured before being built, and dropped for 4%.
+- **Classify failures by kind.** Each check removed one kind and revealed the next.
+- **Watch for state that must stay unique.** Backtracking that keeps old boards copies the
+  array on every write. An undo log in `StateM` keeps one board for the whole search.
+- **Know what to undo and what not.** The board and the path marks are undone by hand. The
+  `pending` flag is an argument, so it needs no undo at all.
+- **Once pruning works, the cost moves to the checks.** After the region check, the search
+  barely went wrong, and all the gains came from making the check cheaper or rarer. A rule
+  that prunes 91% of what is left was not worth its cost.
+- **A local test can be conservative.** `mayHaveSplit` either says "certainly not" or "I
+  cannot tell", and the full check decides the rest. It is never wrong, only sometimes
+  useless.
