@@ -1,4 +1,4 @@
-# Day 9: deducing a circuit, first locally, then by search
+# Day 9: deducing a circuit, first locally, then by search, then by deduction alone
 
 The input is a sketch of a mainboard on a grid. Each tile is an obstruction (`#`), a
 damaged trace whose shape is unknown (`.`), or one of six trace shapes: `|`, `-` and the
@@ -17,6 +17,13 @@ This note follows what was done in the session, in order, including the attempts
 not work and the measurements that decided each step. The measurements were made with
 instrumented copies of the code in a scratch `lake` project, compiled, never in the
 interpreter.
+
+Part 2 was first solved with a search, described from "A depth-first search along the loop"
+to "Bottlenecks one cell wide, again". Its code is in commit `65c2aa2`. Later, a claim from
+the forums led to replacing it with deduction alone, described in "Part 2 without a
+search". Everything before that section is kept as it was, since the search and its
+measurements hold ideas worth having. The later work was measured on another computer, an
+Apple M4, so its times are not directly comparable with the earlier tables.
 
 ## The input
 
@@ -175,7 +182,8 @@ rather than where it is used.
 - `deduceGlobal` receives a board where nothing more can be deduced locally.
 - The repair is assumed to be unique: the statement speaks of "the" repair. Two repairs with
   the same print time would be possible in principle, so the assumption comes from the
-  statement, not from the total.
+  statement, not from the total. (The deduction that later replaced the search proves it on
+  the input: see "Part 2 without a search".)
 - `Solution.of` needs a total `part2`, so a failure panics, as `get!` did on day 8.
   Returning an `Except` was possible, since `Except` has a `ToString`, but it would print
   the answer as `ok: 662985`.
@@ -613,6 +621,163 @@ values for `disc`, `low` and `parent`. Even if it cost only 50% more than `reach
 estimate was a gain of about 0.1 s at most. It was not pursued, and the day was left at
 about 0.37 s.
 
+## Part 2 without a search
+
+### The claim
+
+After day 9 was solved, the owner found this claim on the forums: the same approach as part
+1, repeated scans with local deductions, plus a disjoint set (union-find) to know which
+strings of cells are already connected, so as never to join them into a small loop, was
+enough to solve part 2 without any backtracking.
+
+That explained why the search had needed so much work. The search grows **a single path**
+from one start, and can only close a loop by coming back to it, so a rule against small
+loops never applies to it. The hundreds of path fragments that part 1 leaves on the board
+took no active part: the region check only asked whether the cells left could still be
+reached, not which fragments had to join which. The claim uses all of them at once, and
+each forbidden join can force a cell, which joins fragments, which forbids more joins. It is
+the "propagation after each choice" from "Not tried", with a stronger rule and no choices.
+
+### The rules
+
+The deduction tracks each connection between neighbouring cells: unknown, connected or not
+connected. Then, for each cell with an unknown connection:
+
+- **The local rule, over connections.** The shapes left are those that agree with every
+  known connection and do not give a neighbour a third one. Every connection that all of
+  them agree on is fixed, even when several shapes are left. Part 1 only fixed a cell when a
+  single shape was left.
+- **The loop rule.** A shape is ruled out if its new connections would join two cells that
+  the union-find already has on the same path, unless that is the very last connection,
+  closing a loop through every cell.
+
+Both rules hold for any repair. So every repair agrees with every deduction, and when the
+deduction fixes every cell, that repair is **the only one**. That settles the uniqueness
+assumption from the contract, which "Not tried" listed as unchecked. It is also a single
+loop: every cell has two connections, and the only loop allowed to close is the full one.
+
+The deduction is not complete in general: finding such a loop is NP-complete. A guard
+checks that a 4 × 4 board of damaged cells, which has several repairs, makes `deduceGlobal`
+give up rather than choose.
+
+### The experiment
+
+A first version in the scratch project, on the statement's examples and the input:
+
+| Board | Local rule only | With the loop rule |
+| --- | --- | --- |
+| Statement's example | 17 damaged left, part 1's time | 0 left, a single loop, 662985 |
+| Large example | 32 damaged left, part 1's time | 0 left, a single loop, 2663193 |
+| Input | 1,853 damaged left, part 1's time | 0 left, a single loop, the accepted answer |
+
+Two results:
+
+- **Reasoning over connections adds nothing on its own.** Without the loop rule it stops at
+  exactly the 1,853 cells and the time of part 1. That fits the argument in "Why four
+  neighbours are enough": part 1's deduction was already complete for the local rule.
+- **The loop rule is what finishes it.** With it, the deduction ends with no contradiction
+  and no cell left.
+
+### Why it is enough here
+
+The data that explains it is the shape of what part 1 leaves undecided. The 1,853 damaged
+cells form **237 pockets**, groups of damaged cells surrounded by known traces and
+obstructions:
+
+| Pocket size | Pockets |
+| --- | --- |
+| 4 | 119, all of them 2 × 2 squares |
+| 6 to 9 | 56 |
+| 10 to 19 | 50 |
+| 20 to 44 | 12 |
+
+| Path ends entering a pocket | 4 | 6 | 8 | 10 | 12 | 14 to 34 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pockets | 136 | 34 | 23 | 17 | 6 | 21 |
+
+Over the whole deduction, 1,289 connections were fixed by the local rule alone, and 868 only
+thanks to the loop rule. Without the worklist, it takes 10 full passes.
+
+**The 2 × 2 pocket is the whole story in small.** Half the pockets are 2 × 2 squares with a
+path entering each cell. Each cell needs one more connection, inside the square, so the
+square is filled either with its two horizontal pairs or with its two vertical pairs. Every
+cell has two shapes left, and the local rule can do nothing. But each pairing joins the four
+path ends in a different way. Outside the pocket every cell is known, so the paths are
+known, and if two of the ends belong to the same path, the pairing that joins them closes a
+small loop. The union-find sees that at once, and the other pairing is forced.
+
+**The bigger pockets work the same way.** A pocket's possible fillings differ in which of
+the ends entering it they join, and in how they route the paths inside it. The pockets are
+thin, a few cells wide, so the routing is mostly forced by the local rule once the joins are
+known. The input has a single repair, so every wrong set of joins must break the only global
+rule, the single loop. A wrong join therefore makes a separate loop, and that loop is what
+the union-find detects.
+
+**The condition: some pocket can always be decided.** A wrong join is only visible if its
+loop runs through cells already decided. If it runs through a second pocket that is still
+undecided, it shows only after that pocket is decided. So the deduction finishes as long as,
+at every moment, some pocket has wrong joins that close a loop through what is already
+known. It would get stuck on a cycle: two pockets, each wrong only in combination with how
+the other is filled. The 10 full passes show that decisions do depend on each other, in
+waves, but on this input there is never such a cycle.
+
+Why the input has that property was not checked. The likely reason is that the puzzle was
+generated so that this kind of deduction solves it: removing traces only while the board
+stays solvable by such rules is a common way to make puzzles with a unique answer. That is
+an inference, not something measured.
+
+### Performance, measured on the M4
+
+The first version was correct but slower than the search, and two fixes from the profile
+made it about ten times faster than the search:
+
+| Part 2 on the input | Time |
+| --- | --- |
+| The search, commit `65c2aa2` | about 160 ms |
+| Deduction, first version | about 230 ms |
+| The same, updating arrays after destructuring | about 15 ms |
+| With a worklist, written with `for` loops | 0.7 to 1 s |
+| With a worklist, written as recursions | about 10 ms |
+| In the repo: `deduceLocal`, then `deduceGlobal` | about 26 ms, 22 of them `deduceLocal` |
+
+The whole program for day 9 went from 0.16 to 0.20 s of CPU to 0.04 to 0.06 s. On this
+computer the search took about 130 ms after `deduceLocal`, against 0.37 s for the whole
+search on the other one, so the M4 is roughly 2.5 times faster.
+
+**First fix: `{ s with … }` copied the arrays.** `sample` showed about 90% of the time in
+`lean_copy_expand_array` and in freeing. The updates were written `{ s with edge :=
+s.edge.set! … }`. During the `set!`, `s` still holds the array, so it is shared, and the
+whole array is copied. Destructuring the structure first, `let { edge, parent, … } := s`,
+and building a new one gives each array a single owner. That alone went from 230 ms to
+15 ms.
+
+**Second fix: a `for` held a second reference.** The worklist only rechecks a cell when one
+of its connections changes. Written with `for` loops, it was 70 times slower than without
+it. The profile pointed at `connect` again, and the IR showed an `inc` on the state just
+before each call to `step`. The loop changed the state, the stack and a counter, and had an
+early `return`, so Lean carried them in a tuple, and the tuple still held the state when
+`step` received it. Rewriting the loops as recursive functions, `drain`, `fullPass` and
+`settle`, that take the state as an argument removed the copies.
+
+**The worklist still needs full passes.** A change only affects its neighbours for the
+local rule, but the loop rule can change what a cell far away may do, when two paths merge.
+So when the worklist is empty, a full pass checks every undecided cell and refills it. On
+the input that takes 17,429 checks of a cell and 3 full passes. The gain over full passes
+alone was smaller than expected, 15 ms to 10 ms: most of the time is now in `step` itself.
+
+### In the repo
+
+`deduceGlobal` keeps its contract and its guards, and replaced `Search`, `RegionGraph`,
+`reachable`, `walk`, `neighboursPossible` and `directionTo`. `Tile.opensTo` and
+`neighbourIndex` stayed and are reused. The state is a `Links` structure: a `ByteArray` with
+the state of each connection, and the union-find arrays. Two guards of our own were added:
+the 4 × 4 board with several repairs, where it must give up, and a 2 × 3 board, whose only
+repair is its border.
+
+`part2` still runs `deduceLocal` first, which is now most of its time. `deduceGlobal` does
+everything `deduceLocal` does, so it could start from the input board directly. In the
+experiment that took about 10 ms instead of 26. Not done yet.
+
 ## A side question: corners in a loop
 
 The owner asked whether the number of corners in a loop is always a multiple of four, and
@@ -666,7 +831,9 @@ could prune the search was left as an open question.
 
 - **Incremental connectivity.** Each check still recomputes connectivity from scratch, now
   over at most 2,643 nodes, while only a few change between checks. A structure that keeps
-  the regions between checks could remove most of what is left.
+  the regions between checks could remove most of what is left. The deduction that replaced
+  the search keeps a union-find of the paths, updated with each connection, which is a form
+  of this idea.
 - **The articulation rule on the contracted graph.** It pruned 91% of the undone choices,
   but cost four times a search over cells. On the contracted graph its cost would drop like
   that of `reachable`, so the balance measured above may have changed. Not measured. It was
@@ -686,10 +853,12 @@ could prune the search was left as an open question.
 - **Another order of choices.** The search decides cells in the order the walk meets them.
   Deciding the most constrained cell first, anywhere on the board, was not tried.
 - **Propagation after each choice.** Running the local deduction after each choice, with an
-  undo log for everything it sets, was not tried.
+  undo log for everything it sets, was not tried. Later, with the loop rule added, propagation
+  turned out to need no choices at all: see "Part 2 without a search".
 - **The corner counts** as a constraint during the search.
 - **Checking uniqueness.** The search stops at the first repair. Continuing to look for a
-  second one would confirm the assumption, at the cost of exploring the whole tree.
+  second one would confirm the assumption, at the cost of exploring the whole tree. The
+  deduction that replaced the search settles it: it fixes every cell, so the repair is unique.
 - **An explicit stack.** It was not needed: the recursion, about 19,016 levels deep, did
   not overflow in compiled code. The interpreter, which runs the guards, was only tested on
   the small examples.
@@ -737,3 +906,13 @@ could prune the search was left as an open question.
   steps.
 - **A `for` that changes two variables carries them in a pair.** Rewriting the loop so that
   it changes only one removed most of its cost.
+- **Use all the partial structure, not only the part being extended.** The search grew one
+  path and ignored the fragments that part 1 left. A rule over all of them, "never join two
+  ends of the same path", removed the need for choices.
+- **Ask why a deduction is enough.** Here the undecided cells form small, thin pockets, and a
+  wrong way to fill one always closes a separate loop. Measuring the pockets explained it.
+- **A solver that only deduces proves uniqueness for free.** When it finishes, no other answer
+  exists.
+- **Check both kinds of hidden copies.** `{ s with f := s.f.set! … }` copies the array, and so
+  does passing a value that a `for` loop still keeps in its tuple. `sample` shows the copies,
+  and the IR shows the `inc` that causes them.

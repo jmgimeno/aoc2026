@@ -74,7 +74,8 @@ of experience with AoC in Java, Scala, Python and Rust.
 - `Grid.parse` takes a total `Char → α`. To reject unknown characters, parse with
   `Grid.parse id` and convert the cells with `mapM` in `Except`, as in day 9.
 - For backtracking over a large structure, thread it through `StateM` and undo each change
-  by hand when a branch fails, as `walk` does on day 9. Keeping the old state to restore it
+  by hand when a branch fails, as `walk` did on day 9 (commit `65c2aa2`, before the search
+  was replaced by deduction). Keeping the old state to restore it
   makes it shared, and every `set` copies the whole array. State that only flows downwards
   can be an argument instead, which needs no undo.
 
@@ -85,6 +86,14 @@ of experience with AoC in Java, Scala, Python and Rust.
   expression, even in an unused `match` branch. Only timing catches this, not tests.
   For an array of arrays, update the inner one with `outer.modify i (·.push x)`: reading it
   with `[i]!` and writing it back with `set!` copies it on every update.
+- `{ s with f := s.f.set! i x }` copies the whole array: `s` still holds it during the
+  `set!`. Destructure first, `let { f, g } := s`, then build `{ f := f.set! i x, g }`. On
+  day 9 this made the deduction of part 2 go from 230 ms to 15 ms.
+- A `for` with several `mut` variables, and above all with an early `return`, keeps them in a
+  tuple, and the tuple may still hold a value when it is passed to a function. That value is
+  then shared, and every update inside the function copies it. On day 9 a worklist written
+  this way was 70 times slower. The IR shows an `inc` just before the call. Write the loop as
+  a recursive function that takes the value as an argument.
 - `Array` operations do not fuse: each `filter` or `filterMap` in a chain builds a new array.
   To count or test, use `countP`, `any` or `all`, which allocate nothing. On day 3 this made
   part 2 about 25% faster. A linear `contains` on short sorted arrays (about 12 elements) was

@@ -219,28 +219,9 @@ def isSingleLoop (board : Board) : Bool := Id.run do
     steps := steps + 1
   return cur == start && steps == traces.size
 
-/-- The direction from `p` to its neighbour `q`. -/
-def directionTo (p q : Pos) : Pos :=
-  ⟨q.x - p.x, q.y - p.y⟩
-
-/-- Whether every damaged neighbour of `p` still has a candidate shape. Called right after
-setting the tile at `p`: a choice that leaves a neighbour with no possible shape is wrong,
-and checking it here finds that at once, instead of when the walk reaches the neighbour.
-Without it, most wrong choices on the input were only found more than 100 steps later. -/
-def neighboursPossible (board : Board) (p : Pos) : Bool :=
-  Pos.dirs4.all fun d =>
-    board.get? (p + d) != some .damaged || !(candidates board (p + d)).isEmpty
-
-/-- The state of the search: the board with the shapes chosen so far, and the cells the walk
-has passed through, except `start`. -/
-structure Search where
-  board : Board
-  onPath : Grid Bool
-
-/-- Whether a tile may connect in direction `dir`, numbered for `reachable`: `0` up, `1`
-right, `2` down, `3` left. A damaged trace may still connect anywhere, an obstruction
-nowhere. A `match` on numbers instead of `connects`, which searches the `Pos` offsets in
-`connections`. Inlined: as a call, it took about a fifth of the time of `reachable`. -/
+/-- Whether a tile may connect in direction `dir`: `0` up, `1` right, `2` down, `3` left. A
+damaged trace may still connect anywhere, an obstruction nowhere. A `match` on numbers
+instead of `connects`, which searches the `Pos` offsets in `connections`. -/
 @[inline] def Tile.opensTo : Tile → Nat → Bool
   | .damaged, _ => true
   | .obstruction, _ => false
@@ -251,43 +232,6 @@ nowhere. A `match` on numbers instead of `connects`, which searches the `Pos` of
   | .upRight, d => d == 0 || d == 1
   | .upLeft, d => d == 0 || d == 3
 
-/-- The graph that the region check searches: the cells the rest of the loop must still
-visit, with each chain of known traces contracted to a single node.
-
-- Each damaged cell is a node of weight 1.
-- Each chain of known traces that point at each other is a node weighted by its number of
-  cells.
-- A damaged cell is joined to its damaged neighbours, and to the chains with an end that
-  points at it. Two chains are never joined directly: two known traces that point at each
-  other belong to the same chain.
-
-It is built once, from the board that `deduceLocal` returns. The cells that `walk` sets
-later are on the path by then, so they never matter for the check.
-
-A chain can stand for all its cells because, whenever the check runs, each chain is either
-entirely on the path or entirely off it. The check only runs at choices, on damaged cells.
-The walk only enters a chain through one of its ends, coming from a damaged cell, and
-follows it to the other end without choosing anything. So the mark of any one cell of the
-chain, `probeCell`, tells whether the whole chain is on the path.
-
-The chain through `start` is the exception, and it is cut in two at the link from `start`
-to `start + first`, the first step of the walk:
-
-- the part from `start + first` on is walked before the first choice, so it is entirely on
-  the path at every check;
-- the part from `start` back is only entered at the end of the loop, from its far end, with
-  no choice left. `start` is never marked, so it is the `probeCell` of that part, which is
-  therefore off the path at every check. -/
-structure RegionGraph where
-  /-- The node of each cell, or `none` for obstructions. -/
-  nodeOf : Array (Option Nat)
-  /-- How many cells each node stands for. -/
-  weight : Array Nat
-  /-- A cell of each node whose mark in `onPath` tells whether the node is on the path. -/
-  probeCell : Array Nat
-  /-- The neighbours of each node. -/
-  adj : Array (Array Nat)
-
 /-- The index in `cells` of the neighbour of index `i` in direction `dir`, numbered as in
 `Tile.opensTo`, or `none` off the board. It relies on `Grid` storing its cells row by row. -/
 @[inline] def neighbourIndex (width size i dir : Nat) : Option Nat :=
@@ -297,201 +241,259 @@ structure RegionGraph where
   | 2 => if i + width < size then some (i + width) else none
   | _ => if i % width != 0 then some (i - 1) else none
 
-/-- Builds the graph of the region check for `board`, where the walk starts at `start` and
-first steps in direction `first`. On the input it has 2,643 nodes, 1,853 damaged cells and
-790 chains, for the 19,016 cells of the loop, and it takes a few milliseconds. -/
-def RegionGraph.build (board : Board) (start first : Pos) : RegionGraph := Id.run do
-  let width := board.width
-  let cells := board.cells
-  let size := cells.size
-  let index (p : Pos) : Nat := (p.y * width + p.x).toNat
-  let s := index start
-  let afterStart := index (start + first)
-  let isTrace (j : Nat) : Bool := cells[j]!.connections.size == 2
-  -- The neighbour of `a` in direction `dir`, if both are known traces that point at each
-  -- other, except across the cut between `start` and `start + first`.
-  let linked (a dir : Nat) : Option Nat :=
-    if cells[a]!.opensTo dir then
-      match neighbourIndex width size a dir with
-      | some b =>
-        let cut := (a == s && b == afterStart) || (a == afterStart && b == s)
-        if isTrace b && cells[b]!.opensTo ((dir + 2) % 4) && !cut then some b else none
-      | none => none
-    else
-      none
-  let mut nodeOf : Array (Option Nat) := Array.replicate size none
-  let mut weight : Array Nat := #[]
-  let mut probeCell : Array Nat := #[]
-  -- One node per damaged cell.
-  for j in [0:size] do
-    if cells[j]! == .damaged then
-      nodeOf := nodeOf.set! j (some weight.size)
-      weight := weight.push 1
-      probeCell := probeCell.push j
-  -- One node per chain, found by a search along the links from its first cell.
-  for j in [0:size] do
-    if isTrace j && nodeOf[j]!.isNone then
-      let node := weight.size
-      nodeOf := nodeOf.set! j (some node)
-      let mut stack := #[j]
-      let mut cellsInChain := 0
-      let mut hasStart := false
-      repeat
-        match stack.back? with
-        | none => break
-        | some a =>
-          stack := stack.pop
-          cellsInChain := cellsInChain + 1
-          if a == s then
-            hasStart := true
-          for dir in [0:4] do
-            if let some b := linked a dir then
-              if nodeOf[b]!.isNone then
-                nodeOf := nodeOf.set! b (some node)
-                stack := stack.push b
-      weight := weight.push cellsInChain
-      probeCell := probeCell.push (if hasStart then s else j)
-  -- The edges, from each damaged cell to its damaged neighbours, in both directions as each
-  -- damaged cell adds its own, and to the chains that point at it, added on both sides.
-  let mut adj : Array (Array Nat) := Array.replicate weight.size #[]
-  for j in [0:size] do
-    if let some n := nodeOf[j]! then
-      if cells[j]! == .damaged then
-        for dir in [0:4] do
-          if let some b := neighbourIndex width size j dir then
-            let tile := cells[b]!
-            let joins := tile == .damaged || (isTrace b && tile.opensTo ((dir + 2) % 4))
-            if joins then
-              if let some m := nodeOf[b]! then
-                adj := adj.modify n (·.push m)
-                if tile != .damaged then
-                  adj := adj.modify m (·.push n)
-  return { nodeOf, weight, probeCell, adj }
+/-- The six shapes, each with the two directions it connects, numbered as in `opensTo`. -/
+def shapeDirs : Array (Tile × Nat × Nat) :=
+  shapes.map fun t =>
+    let ds := (List.range 4).filter t.opensTo
+    (t, ds[0]!, ds[1]!)
 
-/-- How many cells the rest of the loop can reach from `front`, the cell the walk enters
-next: a search over the nodes of `graph` that are not on the path, adding their weights.
+#guard shapeDirs.size == 6 && shapeDirs.all fun (t, a, b) => a < b && t.opensTo a && t.opensTo b
 
-The cells on the path already connect in both their directions, so the only ways into the
-rest of the board are the two ends of the walk: `front`, and `start`, which is not marked as
-on the path. The rest of the loop is a single path from `front` to `start` through every
-cell not visited yet, so all of them, and `start`, must be reachable from `front`. A region
-that cannot be reached is one that the walk has cut off.
+/-- What is known about the connections of the board, and which cells they already join.
 
-On the contracted graph a search visits at most 2,643 nodes instead of about 19,000 cells,
-and the search of part 2 went from about 1.8 s to about 0.25 s, checking at every choice.
-Over the 4,116 checks of the input, it gave exactly the same counts as the search over
-cells.
+- `state` holds, for each cell `i` and direction `d`, at index `4 * i + d`: `0` unknown,
+  `1` connected, `2` not connected. Both sides of a connection always agree.
+- `parent` and `size` are a union-find over the cells: two cells have the same root when
+  the connections known so far join them into one path.
+- `degree` counts the known connections of each cell, and `connected` all of them.
 
-A node is marked as seen when it leaves the stack, so that the inner loop only changes
-`stack`: when a `for` changes two variables, Lean carries them in a pair that it rebuilds
-on most iterations. `seen` is a `ByteArray` so that its values are not boxed. -/
-def reachable (graph : RegionGraph) (search : Search) (front : Pos) : Nat := Id.run do
-  let onPath := search.onPath.cells
-  let some f := graph.nodeOf[(front.y * search.board.width + front.x).toNat]!
-    | return 0
-  let mut seen := ByteArray.mk (Array.replicate graph.weight.size 0)
-  let mut stack := #[f]
-  let mut count := 0
-  repeat
+The arrays are only ever updated after destructuring the structure, so that each has a single
+owner and is updated in place. Writing `{ l with state := l.state.set! … }` would keep `l`,
+and with it the array, alive during the `set!`, and copy the whole array on every update. -/
+structure Links where
+  state : ByteArray
+  parent : Array Nat
+  size : Array Nat
+  degree : Array Nat
+  connected : Nat
+
+/-- The root of cell `i` in the union-find. Union by size keeps the trees shallow, so there is
+no path compression. -/
+def Links.root (l : Links) (i : Nat) : Nat := Id.run do
+  let mut a := i
+  for _ in [0:l.parent.size] do
+    let p := l.parent[a]!
+    if p == a then break
+    a := p
+  return a
+
+/-- Records that cell `i` connects to its neighbour `j`, in direction `d` from `i`. -/
+def Links.connect (l : Links) (i j d : Nat) : Links :=
+  let ri := l.root i
+  let rj := l.root j
+  let { state, parent, size, degree, connected } := l
+  let state := (state.set! (4 * i + d) 1).set! (4 * j + (d + 2) % 4) 1
+  let degree := (degree.modify i (· + 1)).modify j (· + 1)
+  if ri == rj then
+    { state, parent, size, degree, connected := connected + 1 }
+  else
+    let (big, small) := if size[ri]! ≥ size[rj]! then (ri, rj) else (rj, ri)
+    let added := size[small]!
+    { state, degree, connected := connected + 1, parent := parent.set! small big,
+      size := size.modify big (· + added) }
+
+/-- Records that cell `i` does not connect to its neighbour `j`, in direction `d` from `i`. -/
+def Links.disconnect (l : Links) (i j d : Nat) : Links :=
+  let { state, parent, size, degree, connected } := l
+  { state := (state.set! (4 * i + d) 2).set! (4 * j + (d + 2) % 4) 2,
+    parent, size, degree, connected }
+
+/-- Whether cell `i` still has a connection of unknown state. -/
+def Links.undecided (l : Links) (i : Nat) : Bool :=
+  l.state.get! (4 * i) == 0 || l.state.get! (4 * i + 1) == 0 ||
+    l.state.get! (4 * i + 2) == 0 || l.state.get! (4 * i + 3) == 0
+
+/-- The board, as the deduction sees it: its cells, and how many must be on the loop. -/
+structure Ctx where
+  width : Nat
+  cells : Array Tile
+  total : Nat
+
+/-- The neighbour of cell `i` in direction `d`, if it is on the board and not an obstruction. -/
+@[inline] def Ctx.neighbour (c : Ctx) (i d : Nat) : Option Nat :=
+  (neighbourIndex c.width c.cells.size i d).filter (c.cells[·]! != .obstruction)
+
+/-- The links that the board states: a direction with no neighbour is not connected, and
+each known trace fixes its four directions. `none` if two traces disagree about the
+connection between them, or a trace points off the board or into an obstruction. -/
+def Links.ofBoard (c : Ctx) : Option Links := Id.run do
+  let n := c.cells.size
+  let mut l : Links := { state := ByteArray.mk (Array.replicate (4 * n) 0),
+                         parent := Array.range n, size := Array.replicate n 1,
+                         degree := Array.replicate n 0, connected := 0 }
+  for i in [0:n] do
+    let t := c.cells[i]!
+    if t == .obstruction then continue
+    for d in [0:4] do
+      match c.neighbour i d with
+      | none =>
+        if t != .damaged && t.opensTo d then return none
+        let { state, parent, size, degree, connected } := l
+        l := { state := state.set! (4 * i + d) 2, parent, size, degree, connected }
+      | some j =>
+        if t == .damaged then continue
+        let want : UInt8 := if t.opensTo d then 1 else 2
+        let st := l.state.get! (4 * i + d)
+        if st == 0 then
+          l := if want == 1 then l.connect i j d else l.disconnect i j d
+        else if st != want then
+          return none
+  return some l
+
+/-- Deduces what it can at cell `i`, which has a connection of unknown state.
+
+The shapes left are those that agree with every known connection, that do not give a
+neighbour a third connection, and that do not close a loop too early: a shape whose new
+connections would join two cells already on the same path closes a loop, and that is only
+allowed for the very last connection, when the loop goes through all `total` cells. Every
+connection that all the shapes left agree on is then recorded.
+
+Returns `none` if no shape is left, otherwise the links, whether anything changed, and the
+neighbours across the connections that changed. -/
+def step (c : Ctx) (l : Links) (i : Nat) : Option (Links × Bool × Array Nat) := Id.run do
+  let mut options : Array (Nat × Nat) := #[]
+  for (_, a, b) in shapeDirs do
+    let mut ok := true
+    let mut fresh : Array Nat := #[]
+    for d in [0:4] do
+      let wanted := d == a || d == b
+      let st := l.state.get! (4 * i + d)
+      if (wanted && st == 2) || (!wanted && st == 1) then
+        ok := false
+      else if wanted && st == 0 then
+        match c.neighbour i d with
+        | none => ok := false
+        | some j => if l.degree[j]! ≥ 2 then ok := false else fresh := fresh.push j
+    if ok && !fresh.isEmpty then
+      let ri := l.root i
+      let mut roots := #[ri]
+      let mut joined := l.size[ri]!
+      let mut closes := false
+      for j in fresh do
+        let rj := l.root j
+        if roots.contains rj then
+          closes := true
+        else
+          roots := roots.push rj
+          joined := joined + l.size[rj]!
+      let last := joined == c.total && l.connected + fresh.size == c.total
+      if closes && !last then
+        ok := false
+    if ok then
+      options := options.push (a, b)
+  if options.isEmpty then
+    return none
+  let mut l := l
+  let mut changed := false
+  let mut touched : Array Nat := #[]
+  for d in [0:4] do
+    if l.state.get! (4 * i + d) == 0 then
+      if let some j := c.neighbour i d then
+        if options.all fun (a, b) => a == d || b == d then
+          l := l.connect i j d
+          changed := true
+          touched := touched.push j
+        else if options.all fun (a, b) => a != d && b != d then
+          l := l.disconnect i j d
+          changed := true
+          touched := touched.push j
+  return some (l, changed, touched)
+
+/-- Runs `step` on the cells of `stack` until it is empty, pushing back each cell whose
+connections changed, and the neighbours across them. `none` on a contradiction.
+
+A recursion rather than a `for`, so that `l` is passed on directly. A `for` that changes
+`l` and the stack together carries them in a tuple, which still held `l` when `step`
+received it: `l` was shared, and every update in `connect` copied its arrays. That made the
+deduction about 70 times slower. The fuel only bounds the work: when it runs out, the full
+pass in `settle` picks up what is left. -/
+def drain (c : Ctx) (fuel : Nat) (l : Links) (stack : Array Nat) : Option Links :=
+  match fuel with
+  | 0 => some l
+  | fuel + 1 =>
     match stack.back? with
-    | none => break
-    | some n =>
-      stack := stack.pop
-      if seen.get! n == 0 && !onPath[graph.probeCell[n]!]! then
-        seen := seen.set! n 1
-        count := count + graph.weight[n]!
-        for m in graph.adj[n]! do
-          if seen.get! m == 0 then
-            stack := stack.push m
-  return count
+    | none => some l
+    | some i =>
+      let stack := stack.pop
+      if l.undecided i then
+        match step c l i with
+        | none => none
+        | some (l, changed, touched) =>
+          let stack := if changed then touched.foldl (·.push ·) (stack.push i) else stack
+          drain c fuel l stack
+      else
+        drain c fuel l stack
 
-/-- The walk along the loop, from `prev` into `cur`, after `visited` cells of the loop,
-counting `start`. A depth-first search: the state holds the shapes chosen so far, and a
-damaged cell tries each of its candidates, setting it, following it, and setting the cell
-back to `damaged` if the walk fails. Each cell is marked as on the path when the walk enters
-it, and unmarked if the walk fails from there. Those undos are the whole log: the state is
-threaded through the calls by `StateM` and never copied, so `set` updates it in place.
+/-- One `step` on every undecided cell from `i` on, collecting the cells to check again. -/
+def fullPass (c : Ctx) (i : Nat) (l : Links) (stack : Array Nat) :
+    Option (Links × Array Nat) :=
+  if i < c.cells.size then
+    if c.cells[i]! != .obstruction && l.undecided i then
+      match step c l i with
+      | none => none
+      | some (l, changed, touched) =>
+        let stack := if changed then touched.foldl (·.push ·) (stack.push i) else stack
+        fullPass c (i + 1) l stack
+    else
+      fullPass c (i + 1) l stack
+  else
+    some (l, stack)
+termination_by c.cells.size - i
 
-The walk succeeds when it comes back to `start` after visiting all `total` cells that are not
-obstructions. It fails when it reaches a tile that does not connect back, or comes back to
-`start` too early.
-
-A shape is only chosen among `candidates`, so it never points off the board, into an
-obstruction, or into a trace that does not point back, and it always connects to the
-neighbours that point at it. So the walk can only revisit a cell by closing the loop at
-`start`. After each choice, two checks undo it at once if it is already wrong:
-
-- `neighboursPossible`: every damaged neighbour still has a shape;
-- `reachable`: every cell not visited yet, and `start`, can still be reached from the cell
-  the walk enters next. Without it, a choice could cut off a region, and the walk would
-  only find out when it closed the loop too early, hundreds of cells later.
-
-The recursion is structural on `fuel`, one step per cell visited, so Lean needs no proof
-that it ends. -/
-def walk (graph : RegionGraph) (start : Pos) (total : Nat) :
-    Nat → Pos → Pos → Nat → StateM Search Bool
-  | 0, _, _, _ => pure false
-  | fuel + 1, prev, cur, visited => do
-    if cur == start then
-      return visited == total
-    let back := directionTo cur prev
-    modify fun s => { s with onPath := s.onPath.set cur true }
-    let found ← match (← get).board.get? cur with
-      | some .damaged => do
-        for t in candidates (← get).board cur do
-          let some forward := t.connections.find? (· != back)
-            | continue
-          modify fun s => { s with board := s.board.set cur t }
-          let s ← get
-          if neighboursPossible s.board cur
-              && reachable graph s (cur + forward) == total - visited then
-            if ← walk graph start total fuel cur (cur + forward) (visited + 1) then
-              -- This `return` leaves `walk`, not only the `match`, and skips the unmarking
-              -- below. That is what we want: after a success there is nothing to undo.
-              return true
-          modify fun s => { s with board := s.board.set cur .damaged }
-        pure false
-      | some t =>
-        match t.connections.find? (· != back) with
-        | some forward =>
-          if t.connects back then
-            walk graph start total fuel cur (cur + forward) (visited + 1)
-          else
-            pure false
-        | none => pure false
-      | none => pure false
-    unless found do
-      modify fun s => { s with onPath := s.onPath.set cur false }
-    return found
+/-- Deduces until nothing changes. A change only rechecks the cells next to it, but the loop
+rule can also change what a cell far away may do, when two paths merge. So once the
+worklist is empty, a full pass looks at every undecided cell, and refills it. On the input
+there are three full passes. Each round changes at least one connection, so `rounds` only
+needs to exceed the number of connections. -/
+def settle (c : Ctx) (rounds : Nat) (l : Links) (stack : Array Nat) : Option Links :=
+  match rounds with
+  | 0 => some l
+  | rounds + 1 =>
+    match drain c (16 * c.cells.size) l stack with
+    | none => none
+    | some l =>
+      match fullPass c 0 l #[] with
+      | none => none
+      | some (l, stack) => if stack.isEmpty then some l else settle c rounds l stack
 
 /-- The board with every damaged trace repaired so that all traces form a single closed
-loop, or `none` if no repair does.
+loop, or `none` if the deduction cannot finish.
 
-It receives a board from `deduceLocal`, so no damaged trace can be deduced locally. The
-loop passes through every trace, so it starts at the first known trace, in either of its
-two directions, and `walk` follows it. The repair is assumed to be unique, so the first one
-found is the answer. -/
-def deduceGlobal (board : Board) : Option Board :=
-  let total := board.count (· != .obstruction)
-  match board.find? (·.connections.size == 2) with
-  | none => none
-  | some start =>
-    let first := (board.getD start .obstruction).connections[0]!
-    let graph := RegionGraph.build board start first
-    let search := { board, onPath := Grid.replicate board.width board.height false }
-    let (found, repaired) := (walk graph start total (total + 1) start (start + first) 1).run search
-    if found then some repaired.board else none
+There is no search: the local rule of part 1, applied to connections rather than whole
+cells, plus one global rule, that no connection may close a loop before it goes through
+every cell. A union-find tells which cells are already on the same path. On the examples
+and on the input this deduces every connection, so no choice is ever made.
 
-/-- The print time of the fully repaired board. It panics if no repair forms a single loop,
-which does not happen with the examples or the input.
+Both rules hold for any repair, so every repair agrees with every deduction. Since the
+deduction fixes every cell, the repair it finds is the only one. It is a single loop:
+every cell has two connections, and the only loop allowed to close goes through all of
+them.
 
-It used to check the result with `isSingleLoop` too, so that the tests checked it on the
-real input while `deduceGlobal` was being written. Every version gave a single loop, so the
-check now lives only in the guards. -/
+The deduction is not complete in general: finding such a loop is NP-complete. On a board it
+cannot finish, `deduceGlobal` returns `none` instead of searching. -/
+def deduceGlobal (board : Board) : Option Board := do
+  let cells := board.cells
+  let c : Ctx := { width := board.width, cells,
+                   total := cells.foldl (fun n t => if t == .obstruction then n else n + 1) 0 }
+  let l ← Links.ofBoard c
+  let stack := (Array.range cells.size).filter fun i =>
+    cells[i]! != .obstruction && l.undecided i
+  let l ← settle c (2 * cells.size + 2) l stack
+  let repaired ← (Array.range cells.size).mapM fun i =>
+    if cells[i]! == .obstruction then some Tile.obstruction
+    else
+      let ds := (List.range 4).filter fun d => l.state.get! (4 * i + d) == 1
+      match shapeDirs.find? fun (_, a, b) => ds == [a, b] with
+      | some (t, _, _) => some t
+      | none => none
+  return { board with cells := repaired }
+
+/-- The print time of the fully repaired board. It panics if the deduction cannot repair the
+board, which does not happen with the examples or the input. -/
 def part2 (board : Board) : Nat :=
   match deduceGlobal (deduceLocal board) with
   | some repaired => printTime repaired
-  | none => panic! "no repair forms a single loop"
+  | none => panic! "the deduction cannot repair the board"
 
 def solution : Solution := Solution.of Board.parse part1 part2
 
@@ -613,6 +615,13 @@ LJLJL----J"
   some (some true)
 #guard (Board.parse largePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map isSingleLoop) ==
   some (some true)
+
+-- Ours: a 4 × 4 board of damaged traces has several repairs, so no deduction can choose
+-- one, and `deduceGlobal` gives up instead of searching. A 2 × 3 board has a single repair,
+-- its border, which the deduction finds.
+#guard (deduceGlobal (deduceLocal (Grid.replicate 4 4 .damaged))).isNone
+#guard (deduceGlobal (deduceLocal (Grid.replicate 3 2 .damaged))).map toString ==
+  some "F-7\nL-J"
 
 #guard (solution.part2 samplePart1).toOption == some "662985"
 #guard (solution.part2 largePart1).toOption == some "2663193"
