@@ -739,6 +739,7 @@ made it about ten times faster than the search:
 | With a worklist, written with `for` loops | 0.7 to 1 s |
 | With a worklist, written as recursions | about 10 ms |
 | In the repo: `deduceLocal`, then `deduceGlobal` | about 26 ms, 22 of them `deduceLocal` |
+| In the repo: `deduceGlobal` alone, from the input board | about 13.5 ms |
 
 The whole program for day 9 went from 0.16 to 0.20 s of CPU to 0.04 to 0.06 s. On this
 computer the search took about 130 ms after `deduceLocal`, against 0.37 s for the whole
@@ -774,9 +775,10 @@ the state of each connection, and the union-find arrays. Two guards of our own w
 the 4 × 4 board with several repairs, where it must give up, and a 2 × 3 board, whose only
 repair is its border.
 
-`part2` still runs `deduceLocal` first, which is now most of its time. `deduceGlobal` does
-everything `deduceLocal` does, so it could start from the input board directly. In the
-experiment that took about 10 ms instead of 26. Not done yet.
+`part2` first ran `deduceLocal`, which was then most of its time. `deduceGlobal` does
+everything `deduceLocal` does, so it now starts from the input board directly: part 2 went
+from about 26 ms to about 13.5 ms over seven runs, the first of which, at 28 ms, included the
+warm-up. `deduceLocal` is still part 1, and its guards are unchanged.
 
 ## A side question: corners in a loop
 

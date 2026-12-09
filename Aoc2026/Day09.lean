@@ -489,9 +489,13 @@ def deduceGlobal (board : Board) : Option Board := do
   return { board with cells := repaired }
 
 /-- The print time of the fully repaired board. It panics if the deduction cannot repair the
-board, which does not happen with the examples or the input. -/
+board, which does not happen with the examples or the input.
+
+It starts from the board as given, without `deduceLocal`: `deduceGlobal` applies the same
+local rule, over connections, so running part 1's deduction first only repeated work. On the
+input that halved the time of part 2. -/
 def part2 (board : Board) : Nat :=
-  match deduceGlobal (deduceLocal board) with
+  match deduceGlobal board with
   | some repaired => printTime repaired
   | none => panic! "the deduction cannot repair the board"
 
@@ -605,22 +609,22 @@ LJLJL----J"
   some false
 
 -- `deduceGlobal` alone, against the repaired boards of the statement.
-#guard (Board.parse samplePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map toString) ==
+#guard (Board.parse samplePart1).toOption.map (fun b => (deduceGlobal b).map toString) ==
   some (some sampleRepairedPart2)
-#guard (Board.parse largePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map toString) ==
+#guard (Board.parse largePart1).toOption.map (fun b => (deduceGlobal b).map toString) ==
   some (some largeRepairedPart2)
 -- What `deduceGlobal` returns is a single loop. `part2` used to check it on every input,
 -- including the real one. Now it is checked here, on the examples.
-#guard (Board.parse samplePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map isSingleLoop) ==
+#guard (Board.parse samplePart1).toOption.map (fun b => (deduceGlobal b).map isSingleLoop) ==
   some (some true)
-#guard (Board.parse largePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map isSingleLoop) ==
+#guard (Board.parse largePart1).toOption.map (fun b => (deduceGlobal b).map isSingleLoop) ==
   some (some true)
 
 -- Ours: a 4 × 4 board of damaged traces has several repairs, so no deduction can choose
 -- one, and `deduceGlobal` gives up instead of searching. A 2 × 3 board has a single repair,
 -- its border, which the deduction finds.
-#guard (deduceGlobal (deduceLocal (Grid.replicate 4 4 .damaged))).isNone
-#guard (deduceGlobal (deduceLocal (Grid.replicate 3 2 .damaged))).map toString ==
+#guard (deduceGlobal (Grid.replicate 4 4 .damaged)).isNone
+#guard (deduceGlobal (Grid.replicate 3 2 .damaged)).map toString ==
   some "F-7\nL-J"
 
 #guard (solution.part2 samplePart1).toOption == some "662985"
