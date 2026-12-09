@@ -231,18 +231,34 @@ def neighboursPossible (board : Board) (p : Pos) : Bool :=
   Pos.dirs4.all fun d =>
     board.get? (p + d) != some .damaged || !(candidates board (p + d)).isEmpty
 
-/-- Whether a connection between `a` and its neighbour in direction `d` is still possible:
-each side is either damaged or a trace that connects towards the other. Off the board, or
-with an obstruction on either side, it is not. -/
-def canConnect (board : Board) (a d : Pos) : Bool :=
-  let side (t : Tile) (dir : Pos) := t == .damaged || t.connects dir
-  side (board.getD a .obstruction) d && side (board.getD (a + d) .obstruction) (opposite d)
-
 /-- The state of the search: the board with the shapes chosen so far, and the cells the walk
 has passed through, except `start`. -/
 structure Search where
   board : Board
   onPath : Grid Bool
+
+/-- Whether a tile may connect in direction `dir`, numbered for `reachable`: `0` up, `1`
+right, `2` down, `3` left. A damaged trace may still connect anywhere, an obstruction
+nowhere. A `match` on numbers instead of `connects`, which searches the `Pos` offsets in
+`connections`. -/
+def Tile.opensTo : Tile → Nat → Bool
+  | .damaged, _ => true
+  | .obstruction, _ => false
+  | .vertical, d => d == 0 || d == 2
+  | .horizontal, d => d == 1 || d == 3
+  | .downRight, d => d == 2 || d == 1
+  | .downLeft, d => d == 2 || d == 3
+  | .upRight, d => d == 0 || d == 1
+  | .upLeft, d => d == 0 || d == 3
+
+/-- The index in `cells` of the neighbour of index `i` in direction `dir`, numbered as in
+`Tile.opensTo`, or `none` off the board. It relies on `Grid` storing its cells row by row. -/
+@[inline] def neighbourIndex (width size i dir : Nat) : Option Nat :=
+  match dir with
+  | 0 => if i ≥ width then some (i - width) else none
+  | 1 => if (i + 1) % width != 0 then some (i + 1) else none
+  | 2 => if i + width < size then some (i + width) else none
+  | _ => if i % width != 0 then some (i - 1) else none
 
 /-- How many cells the rest of the loop can reach from `front`, the cell the walk enters
 next: a search over the cells not on the path, through connections that are still possible.
@@ -251,12 +267,19 @@ The cells on the path already connect in both their directions, so the only ways
 rest of the board are the two ends of the walk: `front`, and `start`, which is not marked as
 on the path. The rest of the loop is a single path from `front` to `start` through every
 cell not visited yet, so all of them, and `start`, must be reachable from `front`. A region
-that cannot be reached is one that the walk has cut off. -/
+that cannot be reached is one that the walk has cut off.
+
+It works on indices into the flat arrays of the grids rather than on `Pos`: with `Pos`, each
+neighbour costs `Int` arithmetic and three bounds checks, and the search was about 5 times
+slower. -/
 def reachable (search : Search) (front : Pos) : Nat := Id.run do
-  let board := search.board
-  let mut seen := Grid.replicate board.width board.height false
-  seen := seen.set front true
-  let mut stack := #[front]
+  let width := search.board.width
+  let cells := search.board.cells
+  let onPath := search.onPath.cells
+  let size := cells.size
+  let f := (front.y * width + front.x).toNat
+  let mut seen := (Array.replicate size false).set! f true
+  let mut stack := #[f]
   let mut count := 0
   repeat
     match stack.back? with
@@ -264,11 +287,13 @@ def reachable (search : Search) (front : Pos) : Nat := Id.run do
     | some a =>
       stack := stack.pop
       count := count + 1
-      for d in Pos.dirs4 do
-        let b := a + d
-        if canConnect board a d && !(search.onPath.getD b true) && !(seen.getD b true) then
-          seen := seen.set b true
-          stack := stack.push b
+      let tile := cells[a]!
+      for dir in [0:4] do
+        if tile.opensTo dir then
+          if let some b := neighbourIndex width size a dir then
+            if cells[b]!.opensTo ((dir + 2) % 4) && !onPath[b]! && !seen[b]! then
+              seen := seen.set! b true
+              stack := stack.push b
   return count
 
 /-- The walk along the loop, from `prev` into `cur`, after `visited` cells of the loop,
