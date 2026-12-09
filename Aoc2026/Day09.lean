@@ -296,6 +296,46 @@ def reachable (search : Search) (front : Pos) : Nat := Id.run do
               stack := stack.push b
   return count
 
+/-- Whether marking `c` as on the path may have split the cells not visited yet, assuming
+they formed a single region before. Only the neighbours of `c` can be separated by it, so it
+looks at the ring of eight cells around `c`:
+
+- the open sides are the neighbours N, E, S and W that are neither obstructions nor on the
+  path;
+- two adjacent open sides, such as N and E, stay joined without `c` if the corner between
+  them, NE, is open too, and the connections N–NE and NE–E are still possible.
+
+If the open sides form at most one group, `c` was not a bottleneck and nothing was split:
+`false`. With two groups or more they may still be joined by a longer detour outside the
+ring, so it cannot tell: `true`, and `reachable` has to decide. It never says `false` when
+the region was split. -/
+def mayHaveSplit (search : Search) (c : Pos) : Bool := Id.run do
+  let width := search.board.width
+  let cells := search.board.cells
+  let onPath := search.onPath.cells
+  let size := cells.size
+  let i := (c.y * width + c.x).toNat
+  let isOpen (j : Nat) : Bool := cells[j]! != .obstruction && !onPath[j]!
+  -- The open sides, by direction, and the links between consecutive ones.
+  let sides : Array (Option Nat) := (Array.range 4).map fun dir =>
+    (neighbourIndex width size i dir).filter isOpen
+  let mut openSides := 0
+  let mut links := 0
+  for k in [0:4] do
+    if let some a := sides[k]! then
+      openSides := openSides + 1
+      if let some b := sides[(k + 1) % 4]! then
+        -- The corner between side `k` and side `k + 1`: from side `k`, one step in direction
+        -- `k + 1`. From the corner, side `k + 1` is in direction `k + 2`.
+        if let some corner := neighbourIndex width size a ((k + 1) % 4) then
+          if isOpen corner
+              && cells[a]!.opensTo ((k + 1) % 4) && cells[corner]!.opensTo ((k + 3) % 4)
+              && cells[corner]!.opensTo ((k + 2) % 4) && cells[b]!.opensTo (k % 4) then
+            links := links + 1
+  -- Around a ring of four, all four links join the four sides into one group, not zero.
+  let groups := if openSides == 4 && links == 4 then 1 else openSides - links
+  return groups > 1
+
 /-- The walk along the loop, from `prev` into `cur`, after `visited` cells of the loop,
 counting `start`. A depth-first search: the state holds the shapes chosen so far, and a
 damaged cell tries each of its candidates, setting it, following it, and setting the cell
@@ -317,15 +357,21 @@ neighbours that point at it. So the walk can only revisit a cell by closing the 
   the walk enters next. Without it, a choice could cut off a region, and the walk would
   only find out when it closed the loop too early, hundreds of cells later.
 
+`reachable` searches most of the board, so it only runs when a cell marked since the last
+check may have split the region, as `mayHaveSplit` tells from the ring around each cell.
+`pending` says whether one did. It is an argument, not part of the state, so going back
+restores it with no undo. It starts as `true`, so the first choice always runs the search.
+
 The recursion is structural on `fuel`, one step per cell visited, so Lean needs no proof
 that it ends. -/
-def walk (start : Pos) (total : Nat) : Nat → Pos → Pos → Nat → StateM Search Bool
-  | 0, _, _, _ => pure false
-  | fuel + 1, prev, cur, visited => do
+def walk (start : Pos) (total : Nat) : Nat → Pos → Pos → Nat → Bool → StateM Search Bool
+  | 0, _, _, _, _ => pure false
+  | fuel + 1, prev, cur, visited, pending => do
     if cur == start then
       return visited == total
     let back := directionTo cur prev
     modify fun s => { s with onPath := s.onPath.set cur true }
+    let pending := pending || mayHaveSplit (← get) cur
     let found ← match (← get).board.get? cur with
       | some .damaged => do
         for t in candidates (← get).board cur do
@@ -333,8 +379,9 @@ def walk (start : Pos) (total : Nat) : Nat → Pos → Pos → Nat → StateM Se
             | continue
           modify fun s => { s with board := s.board.set cur t }
           let s ← get
-          if neighboursPossible s.board cur && reachable s (cur + forward) == total - visited then
-            if ← walk start total fuel cur (cur + forward) (visited + 1) then
+          if neighboursPossible s.board cur
+              && (!pending || reachable s (cur + forward) == total - visited) then
+            if ← walk start total fuel cur (cur + forward) (visited + 1) false then
               -- This `return` leaves `walk`, not only the `match`, and skips the unmarking
               -- below. That is what we want: after a success there is nothing to undo.
               return true
@@ -344,7 +391,7 @@ def walk (start : Pos) (total : Nat) : Nat → Pos → Pos → Nat → StateM Se
         match t.connections.find? (· != back) with
         | some forward =>
           if t.connects back then
-            walk start total fuel cur (cur + forward) (visited + 1)
+            walk start total fuel cur (cur + forward) (visited + 1) pending
           else
             pure false
         | none => pure false
@@ -367,7 +414,7 @@ def deduceGlobal (board : Board) : Option Board :=
   | some start =>
     let first := (board.getD start .obstruction).connections[0]!
     let search := { board, onPath := Grid.replicate board.width board.height false }
-    let (found, repaired) := (walk start total (total + 1) start (start + first) 1).run search
+    let (found, repaired) := (walk start total (total + 1) start (start + first) 1 true).run search
     if found then some repaired.board else none
 
 /-- The print time of the fully repaired board. It panics if no repair forms a single loop,
