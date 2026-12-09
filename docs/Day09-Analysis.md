@@ -560,6 +560,41 @@ with the same answers.
 | Without the pair in the loop, inlined `opensTo`, `ByteArray` | about 2.0 s |
 | Contracted chains, `mayHaveSplit` removed | about 0.37 s |
 
+The articulation rule on the contracted graph, tried after this table, made the search of
+part 2 four times slower, and was not adopted.
+
+### Bottlenecks one cell wide, again: Tarjan on the contracted graph
+
+With the contracted graph, the articulation rule measured earlier deserved a second look:
+`reachable` had become ten times cheaper, and Tarjan's search might too. One iterative
+Tarjan search over the contracted graph can replace `reachable`, since it can add the
+weights it reaches as well as find the fatal bottlenecks.
+
+The rule still holds with chains as nodes. A chain has at most two neighbours, the damaged
+cells its ends point at, and the loop goes through it once, from one end to the other. If
+removing a chain leaves a part with neither `front` nor `start`, the loop cannot enter that
+part and leave it again, as with a single cell.
+
+Measured in a prototype outside the repo, over three runs:
+
+| | Contracted `reachable` (the repo's) | Contracted Tarjan |
+| --- | --- | --- |
+| Search of part 2 | 276 to 278 ms | 1,130 to 1,187 ms |
+| Accepted choices | 3,537 | 2,006 |
+| Undone after walking on | 1,684 | 153 |
+| One check over the whole board | about 123 µs | about 1,001 µs |
+
+Both found the same repair. The pruning matched the earlier measurement over cells exactly:
+2,006 accepted choices and 153 undone. But each check cost about eight times as much, and
+there were not far fewer checks, since they still run on every shape that passes
+`neighboursPossible`. The search was four times slower.
+
+The prototype was not profiled. The suspicion is that it had the problems found earlier in
+`reachable`: a `repeat` changing eight variables, a stack of pairs, and arrays of boxed
+values for `disc`, `low` and `parent`. Even if it cost only 50% more than `reachable`, the
+estimate was a gain of about 0.1 s at most. It was not pursued, and the day was left at
+about 0.37 s.
+
 ## A side question: corners in a loop
 
 The owner asked whether the number of corners in a loop is always a multiple of four, and
@@ -616,7 +651,9 @@ could prune the search was left as an open question.
   the regions between checks could remove most of what is left.
 - **The articulation rule on the contracted graph.** It pruned 91% of the undone choices,
   but cost four times a search over cells. On the contracted graph its cost would drop like
-  that of `reachable`, so the balance measured above may have changed. Not measured.
+  that of `reachable`, so the balance measured above may have changed. Not measured. It was
+  measured afterwards, in "Bottlenecks one cell wide, again": four times slower, and not
+  adopted. Optimizing that prototype was not tried.
 - **More compact arrays.** After the profile, the search over cells cost about 59 ns per
   cell. `onPath` is still an `Array Bool`, and the cells are boxed tiles. Moving both to
   `ByteArray`s would change `Search` and the board, and its gain was not measured, neither
