@@ -403,6 +403,24 @@ that part and leave it, both times through `a`, which it can only cross once. Su
 the articulation points of the graph of unvisited cells, and one depth-first search finds
 them all: Tarjan's algorithm, written iteratively in the probe.
 
+**How Tarjan's search works.** A depth-first search from `front` numbers each cell in the
+order it reaches it, its discovery time `disc`. The search follows tree edges to new cells,
+and finds back edges to cells it has already reached. For each cell `v` it also computes
+`low v`: the smallest discovery time that the subtree below `v` can reach with one back
+edge. When the search returns from `v` to its parent `p`:
+
+- if `low v ≥ disc p`, nothing below `v` reaches above `p`, so removing `p` cuts the
+  subtree of `v` off from the rest: `p` is an articulation point;
+- otherwise some back edge from the subtree goes around `p`, and the subtree stays joined
+  without it.
+
+Each cell and edge is visited once, so in theory it grows like `reachable`, linearly with
+the graph. In practice it keeps more state per cell, and the measurements below found it
+four to eight times slower. The probe adds one thing: it records whether each subtree contains `start`. A subtree
+cut off by `p` is fatal when it contains neither `start` nor `front`, which is the root of
+the search and so never inside a subtree. The probe is iterative, with an explicit stack of
+cells and the next edge to try, because a recursive search would nest one call per cell.
+
 Applied on top of the current search:
 
 | | Current | With the rule |
