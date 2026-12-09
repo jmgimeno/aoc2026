@@ -399,62 +399,69 @@ def step (c : Ctx) (l : Links) (i : Nat) : Option (Links × Bool × Array Nat) :
           touched := touched.push j
   return some (l, changed, touched)
 
-/-- Runs `step` on the cells of `stack` until it is empty, pushing back each cell whose
+/-- Runs `step` on the cells of `pending` until it is empty, adding back each cell whose
 connections changed, and the neighbours across them. `none` on a contradiction.
 
+`pending` may hold a cell twice, or a cell already decided, which is skipped. Both rules only
+make forced deductions, so the order of the cells does not change the result: taking them
+from the end is only the cheapest way with an `Array`.
+
 A recursion rather than a `for`, so that `l` is passed on directly. A `for` that changes
-`l` and the stack together carries them in a tuple, which still held `l` when `step`
+`l` and the pending cells together carries them in a tuple, which still held `l` when `step`
 received it: `l` was shared, and every update in `connect` copied its arrays. That made the
 deduction about 70 times slower. The fuel only bounds the work: when it runs out, the full
 pass in `settle` picks up what is left. -/
-def drain (c : Ctx) (fuel : Nat) (l : Links) (stack : Array Nat) : Option Links :=
+def drain (c : Ctx) (fuel : Nat) (l : Links) (pending : Array Nat) : Option Links :=
   match fuel with
   | 0 => some l
   | fuel + 1 =>
-    match stack.back? with
+    match pending.back? with
     | none => some l
     | some i =>
-      let stack := stack.pop
+      let pending := pending.pop
       if l.undecided i then
         match step c l i with
         | none => none
         | some (l, changed, touched) =>
-          let stack := if changed then touched.foldl (·.push ·) (stack.push i) else stack
-          drain c fuel l stack
+          let pending := if changed then touched.foldl (·.push ·) (pending.push i) else pending
+          drain c fuel l pending
       else
-        drain c fuel l stack
+        drain c fuel l pending
 
 /-- One `step` on every undecided cell from `i` on, collecting the cells to check again. -/
-def fullPass (c : Ctx) (i : Nat) (l : Links) (stack : Array Nat) :
+def fullPass (c : Ctx) (i : Nat) (l : Links) (pending : Array Nat) :
     Option (Links × Array Nat) :=
   if i < c.cells.size then
     if c.cells[i]! != .obstruction && l.undecided i then
       match step c l i with
       | none => none
       | some (l, changed, touched) =>
-        let stack := if changed then touched.foldl (·.push ·) (stack.push i) else stack
-        fullPass c (i + 1) l stack
+        let pending := if changed then touched.foldl (·.push ·) (pending.push i) else pending
+        fullPass c (i + 1) l pending
     else
-      fullPass c (i + 1) l stack
+      fullPass c (i + 1) l pending
   else
-    some (l, stack)
+    some (l, pending)
 termination_by c.cells.size - i
 
-/-- Deduces until nothing changes. A change only rechecks the cells next to it, but the loop
-rule can also change what a cell far away may do, when two paths merge. So once the
-worklist is empty, a full pass looks at every undecided cell, and refills it. On the input
+/-- Deduces until nothing changes. It only adds connections to `l`, never removes or changes
+one, so what it returns includes everything `l` already knew.
+
+A change only rechecks the cells next to it, but the loop rule can also change what a cell
+far away may do, when two paths merge. So once `pending` is empty, a full pass looks at
+every undecided cell, and refills it. On the input
 there are three full passes. Each round changes at least one connection, so `rounds` only
 needs to exceed the number of connections. -/
-def settle (c : Ctx) (rounds : Nat) (l : Links) (stack : Array Nat) : Option Links :=
+def settle (c : Ctx) (rounds : Nat) (l : Links) (pending : Array Nat) : Option Links :=
   match rounds with
   | 0 => some l
   | rounds + 1 =>
-    match drain c (16 * c.cells.size) l stack with
+    match drain c (16 * c.cells.size) l pending with
     | none => none
     | some l =>
       match fullPass c 0 l #[] with
       | none => none
-      | some (l, stack) => if stack.isEmpty then some l else settle c rounds l stack
+      | some (l, pending) => if pending.isEmpty then some l else settle c rounds l pending
 
 /-- The board with every damaged trace repaired so that all traces form a single closed
 loop, or `none` if the deduction cannot finish.
@@ -474,15 +481,15 @@ cannot finish, `deduceGlobal` returns `none` instead of searching. -/
 def deduceGlobal (board : Board) : Option Board := do
   let cells := board.cells
   let c : Ctx := { width := board.width, cells,
-                   total := cells.foldl (fun n t => if t == .obstruction then n else n + 1) 0 }
-  let l ← Links.ofBoard c
-  let stack := (Array.range cells.size).filter fun i =>
-    cells[i]! != .obstruction && l.undecided i
-  let l ← settle c (2 * cells.size + 2) l stack
+                   total := board.count (· != .obstruction) }
+  let known ← Links.ofBoard c
+  let pending := (Array.range cells.size).filter fun i =>
+    cells[i]! != .obstruction && known.undecided i
+  let known ← settle c (2 * cells.size + 2) known pending
   let repaired ← (Array.range cells.size).mapM fun i =>
     if cells[i]! == .obstruction then some Tile.obstruction
     else
-      let ds := (List.range 4).filter fun d => l.state.get! (4 * i + d) == 1
+      let ds := (List.range 4).filter fun d => known.state.get! (4 * i + d) == 1
       match shapeDirs.find? fun (_, a, b) => ds == [a, b] with
       | some (t, _, _) => some t
       | none => none
