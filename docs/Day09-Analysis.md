@@ -182,7 +182,10 @@ rather than where it is used.
 - "Done" means no damaged trace and a single loop. Instead of trusting that by
   construction, `isSingleLoop` checks it, and `part2` panics if the check fails. Since
   `Tests.lean` runs `part2` on the input, the check also runs on the real board. The plan is
-  to remove it once `deduceGlobal` is trusted. It has not been removed yet.
+  to remove it once `deduceGlobal` is trusted. It was removed at the end, after every
+  version of the search had passed it on the input. Since then it runs in the guards: on
+  fixed boards, and on what `deduceGlobal` returns for the two examples. On the real input,
+  only the answer in `Tests.lean` is checked.
 
 `isSingleLoop` checks three things: no damaged cell, every connection answered by the
 neighbour on that side, and a walk from one trace that comes back after visiting every
@@ -596,10 +599,13 @@ could prune the search was left as an open question.
   example, `printTime` alone on the three complete boards, `deduceLocal` against the two
   deduced boards of the statement, and `part1` on all examples.
 - **Part 2, piece by piece:** `printTime` on the repaired boards, `isSingleLoop` on positive
-  and negative boards, `deduceGlobal` against the two repaired boards of the statement, and
-  `part2` on all examples, including already-complete boards.
-- **On the input:** `isSingleLoop` accepts the repaired board, since `part2` runs it, and
-  `Tests.lean` checks both answers.
+  and negative boards, `deduceGlobal` against the two repaired boards of the statement,
+  `isSingleLoop` on what `deduceGlobal` returns for the two examples (added when the check
+  left `part2`), and `part2` on all examples, including already-complete boards.
+- **On the input:** `isSingleLoop` accepted the repaired board with every version of the
+  search, while `part2` ran it, and `Tests.lean` checks both answers. The check was removed
+  from `part2` at the end. Now two guards apply it to what `deduceGlobal` returns for the
+  examples, and the real input is only checked through its answer.
 - **Every optimization** was checked to keep the same search: the same shapes tried and the
   same rejections, not only the same answer.
 
@@ -632,7 +638,9 @@ could prune the search was left as an open question.
 - **An explicit stack.** It was not needed: the recursion, about 19,016 levels deep, did
   not overflow in compiled code. The interpreter, which runs the guards, was only tested on
   the small examples.
-- **Removing the `isSingleLoop` check** from `part2`, and measuring its cost.
+- **Removing the `isSingleLoop` check** from `part2`, and measuring its cost. It was
+  removed at the end. The program's CPU time stayed at 0.35 to 0.36 s, so its cost is below
+  what three runs can tell apart.
 
 ## What carries over
 

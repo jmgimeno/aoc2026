@@ -30,6 +30,12 @@ of experience with AoC in Java, Scala, Python and Rust.
   may be computed only once, and a value already computed earlier in `main` may be
   reused. On day 8, 1000 calls of `part2` took 2 µs. Time such a call in its own
   `lean_exe`, before anything else computes it.
+- To find where compiled code spends its time, run `sample <pid> <seconds> -file <out>`
+  while it runs, and read the "Sort by top of stack" summary. To see what a function
+  allocates, put `set_option trace.compiler.ir.result true in` before it and look for
+  `ctor_` and `box`. Do it on a copy of the whole file: a definition that imports the
+  module reuses the loops already compiled there, and does not print them. On day 9 this
+  found the real causes, while the cause guessed before profiling was wrong.
 
 ## Conventions
 
@@ -65,6 +71,12 @@ of experience with AoC in Java, Scala, Python and Rust.
   when the function runs: `if h : bounds then recurse else none`, with `decreasing_by`
   using `h`. On day 8, `origin` checks the bounds that `stepOf` returns. When the binary
   search was replaced with a formula, no proof had to change.
+- `Grid.parse` takes a total `Char → α`. To reject unknown characters, parse with
+  `Grid.parse id` and convert the cells with `mapM` in `Except`, as in day 9.
+- For backtracking over a large structure, thread it through `StateM` and undo each change
+  by hand when a branch fails, as `walk` does on day 9. Keeping the old state to restore it
+  makes it shared, and every `set` copies the whole array. State that only flows downwards
+  can be an argument instead, which needs no undo.
 
 ## Lean pitfalls on this toolchain
 
@@ -77,6 +89,13 @@ of experience with AoC in Java, Scala, Python and Rust.
   To count or test, use `countP`, `any` or `all`, which allocate nothing. On day 3 this made
   part 2 about 25% faster. A linear `contains` on short sorted arrays (about 12 elements) was
   faster than `binSearchContains`.
+- A `for` that changes two `mut` variables carries them in a tuple, and the compiler may free
+  and rebuild it on most iterations. In day 9's region search that was about a quarter of
+  the time. Make the inner loop change only one variable, for example by marking a cell as
+  seen when it leaves the stack instead of when it enters it.
+- Small functions in a hot loop are not always inlined: day 9's `Tile.opensTo` was a call
+  costing about a fifth of the search. Add `@[inline]`. `Array Bool` boxes every element:
+  for flags in a hot loop, use a `ByteArray`.
 - Lean does not cache calls to pure functions, and does not move them out of a loop.
   Compute what does not depend on the loop variable before the loop. On day 4,
   recomputing the positions of each color for every `d` made part 2 take 7 s instead of
@@ -122,6 +141,8 @@ of experience with AoC in Java, Scala, Python and Rust.
 - `omit [...] in` goes before the docstring. After it, it is a parse error.
 - `#print axioms` in another file reads the last `lake build`, so a stale `.olean` can show
   `sorryAx` for a finished proof. Rebuild first.
+- `(·.width, ·.height)` is a function of two arguments, not `fun b => (b.width, b.height)`.
+  Each `·` is a new argument.
 - With `autoImplicit`, a typo or a missing `open` turns an unknown name into an implicit
   variable, and the error says "Function expected" instead of "unknown identifier".
 - `decide` gets stuck on anything that builds a `HashMap`, and `native_decide` adds an axiom.
@@ -129,7 +150,8 @@ of experience with AoC in Java, Scala, Python and Rust.
 - Core has no `List.Subperm` lemmas and no `List.Perm.prod_eq`, only `List.Perm.prod_nat` and
   `sum_nat`. For pigeonhole arguments, `List.Nodup.length_le_of_subset` is enough.
 - `Std.Internal.Parsec` works but is internal, so its API may change.
-- On macOS, `sed` does not support `\b`. Use `perl` for that.
+- On macOS, `sed` does not support `\b`. Use `perl` for that. There is no `timeout`
+  command either: to bound a run, start it in the background and kill it after a `sleep`.
 
 ## Not done or not verified yet
 

@@ -485,13 +485,12 @@ def deduceGlobal (board : Board) : Option Board :=
 /-- The print time of the fully repaired board. It panics if no repair forms a single loop,
 which does not happen with the examples or the input.
 
-For now it also checks the result with `isSingleLoop`, so that the tests check it on the
-real input too. The check can go once `deduceGlobal` is trusted. -/
+It used to check the result with `isSingleLoop` too, so that the tests checked it on the
+real input while `deduceGlobal` was being written. Every version gave a single loop, so the
+check now lives only in the guards. -/
 def part2 (board : Board) : Nat :=
   match deduceGlobal (deduceLocal board) with
-  | some repaired =>
-    if isSingleLoop repaired then printTime repaired
-    else panic! "the repaired board is not a single loop"
+  | some repaired => printTime repaired
   | none => panic! "no repair forms a single loop"
 
 def solution : Solution := Solution.of Board.parse part1 part2
@@ -608,6 +607,12 @@ LJLJL----J"
   some (some sampleRepairedPart2)
 #guard (Board.parse largePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map toString) ==
   some (some largeRepairedPart2)
+-- What `deduceGlobal` returns is a single loop. `part2` used to check it on every input,
+-- including the real one. Now it is checked here, on the examples.
+#guard (Board.parse samplePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map isSingleLoop) ==
+  some (some true)
+#guard (Board.parse largePart1).toOption.map (fun b => (deduceGlobal (deduceLocal b)).map isSingleLoop) ==
+  some (some true)
 
 #guard (solution.part2 samplePart1).toOption == some "662985"
 #guard (solution.part2 largePart1).toOption == some "2663193"
