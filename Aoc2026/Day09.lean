@@ -240,8 +240,8 @@ structure Search where
 /-- Whether a tile may connect in direction `dir`, numbered for `reachable`: `0` up, `1`
 right, `2` down, `3` left. A damaged trace may still connect anywhere, an obstruction
 nowhere. A `match` on numbers instead of `connects`, which searches the `Pos` offsets in
-`connections`. -/
-def Tile.opensTo : Tile → Nat → Bool
+`connections`. Inlined: as a call, it took about a fifth of the time of `reachable`. -/
+@[inline] def Tile.opensTo : Tile → Nat → Bool
   | .damaged, _ => true
   | .obstruction, _ => false
   | .vertical, d => d == 0 || d == 2
@@ -271,14 +271,20 @@ that cannot be reached is one that the walk has cut off.
 
 It works on indices into the flat arrays of the grids rather than on `Pos`: with `Pos`, each
 neighbour costs `Int` arithmetic and three bounds checks, and the search was about 5 times
-slower. -/
+slower.
+
+A cell is marked as seen when it leaves the stack, not when it enters it, so a cell may be
+pushed more than once and is skipped the second time. That way the inner loop only changes
+`stack`. When a `for` changes two variables, Lean carries them in a pair, and it freed and
+built that pair on most iterations: about a quarter of the time went to memory. `seen` is a
+`ByteArray` so that its values are not boxed. -/
 def reachable (search : Search) (front : Pos) : Nat := Id.run do
   let width := search.board.width
   let cells := search.board.cells
   let onPath := search.onPath.cells
   let size := cells.size
   let f := (front.y * width + front.x).toNat
-  let mut seen := (Array.replicate size false).set! f true
+  let mut seen := ByteArray.mk (Array.replicate size 0)
   let mut stack := #[f]
   let mut count := 0
   repeat
@@ -286,14 +292,15 @@ def reachable (search : Search) (front : Pos) : Nat := Id.run do
     | none => break
     | some a =>
       stack := stack.pop
-      count := count + 1
-      let tile := cells[a]!
-      for dir in [0:4] do
-        if tile.opensTo dir then
-          if let some b := neighbourIndex width size a dir then
-            if cells[b]!.opensTo ((dir + 2) % 4) && !onPath[b]! && !seen[b]! then
-              seen := seen.set! b true
-              stack := stack.push b
+      if seen.get! a == 0 then
+        seen := seen.set! a 1
+        count := count + 1
+        let tile := cells[a]!
+        for dir in [0:4] do
+          if tile.opensTo dir then
+            if let some b := neighbourIndex width size a dir then
+              if cells[b]!.opensTo ((dir + 2) % 4) && !onPath[b]! && seen.get! b == 0 then
+                stack := stack.push b
   return count
 
 /-- Whether marking `c` as on the path may have split the cells not visited yet, assuming

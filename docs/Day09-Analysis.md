@@ -415,7 +415,56 @@ Applied on top of the current search:
   measured.
 
 The conclusion: with the current checks, the search almost never goes wrong. The time is in
-the checks, not in the branches. The day was left at about 3.1 s.
+the checks, not in the branches. The day was left at about 3.1 s, to be revisited with a
+profiler.
+
+### Profiling the search with `sample`
+
+On macOS, `sample <pid> <seconds>` records the call stacks of a running program, and its
+"top of stack" summary shows where the time goes. It was run on the compiled program while
+it solved day 9. Two runtime threads that only wait aside, about 1,450 samples of the main
+thread split like this:
+
+| Where | Samples | Share |
+| --- | --- | --- |
+| The `for` over the four directions in `reachable` | 594 | 41% |
+| Allocating and freeing memory | about 400 | 28% |
+| `Tile.opensTo`, called as a function | 259 | 18% |
+| The `repeat` over the stack in `reachable` | 135 | 9% |
+
+Almost everything was in `reachable`. The callers of the allocator were its two loops.
+
+To see what they allocated, the compiler's intermediate code was printed for a copy of the
+file with `set_option trace.compiler.ir.result true in` before `reachable`. A copy was
+needed: compiling a new definition that imports the module reuses the loops already
+compiled there, and does not print them. The IR showed:
+
+- **The state of the `for` travels in a pair.** `seen` and `stack` both change inside the
+  loop, so the compiler packs them into a `Prod`. In several branches it freed the old pair
+  and built a new one, even when nothing had changed, for instance when `opensTo` said no.
+  That was most of the memory traffic.
+- **`Tile.opensTo` was not inlined,** so every check was a call.
+- **`seen` boxed its values:** an `Array Bool` stores each `Bool` as an object, so every
+  access went through `box` and `unbox`.
+- **`neighbourIndex` returned no `Option` at run time.** The compiler inlined it and
+  removed the `some`. That suspicion, from before the profile, was wrong.
+
+Three changes were measured one on top of the other, on a search over the whole board. All
+four versions agreed on 600 positions.
+
+| Version | Per search |
+| --- | --- |
+| Before | 1.84 ms |
+| **A:** `@[inline]` on `opensTo` | 1.52 ms |
+| **B:** A, marking a cell as seen when it leaves the stack, not when it enters it | 1.23 ms |
+| **C:** B, with `seen` in a `ByteArray` | 1.12 ms |
+
+B is the interesting one. A cell may now be pushed more than once, and is skipped the
+second time, but the inner loop only changes `stack`, so there is no pair to build. A second
+profile of C showed no allocation left inside the loop, only the code of the two loops
+themselves.
+
+With C, day 9 went from about 3.1 s to about 2.0 s, with the same answers.
 
 ## A side question: corners in a loop
 
@@ -471,10 +520,19 @@ could prune the search was left as an open question.
   eight cells, could remove most of the cost. This was the open question when the day was
   left.
 - **A cheaper articulation search** replacing `reachable`, as estimated above.
-- **Why a search costs about 94 ns per cell.** Even with flat indices, 1.8 ms for about
-  19,000 cells is slow. The `for` over directions was ruled out. `[i]!` with its bounds
-  check, and `Array Bool` boxing each element, were the next suspects. Neither was
-  measured.
+- **More compact arrays.** After the profile, a search costs about 59 ns per cell. `onPath`
+  is still an `Array Bool`, and the cells are boxed tiles. Moving both to `ByteArray`s would
+  change `Search` and the board, and its gain was not measured.
+- **Contracting the chains for the region check.** For `reachable`, a chain of unvisited
+  known traces behaves like a single edge between its ends. A graph of the damaged cells
+  with chains as edges would have a few thousand nodes instead of about 10,000 cells. The
+  table of chain ends already exists in the probe of the chain idea. The complication is
+  updating it when the walk enters a chain.
+- **Searching from each group at once.** When `mayHaveSplit` cannot tell, it knows the
+  groups around the cell. Searches started from each group, advanced in turns, would stop
+  at the size of the smaller part if the region is split, or as soon as two of them meet.
+- **Chains in `mayHaveSplit`.** Two sides of the ring on the same chain, or on chains whose
+  ends meet nearby, could count as joined, so that it cannot tell less often.
 - **Another order of choices.** The search decides cells in the order the walk meets them.
   Deciding the most constrained cell first, anywhere on the board, was not tried.
 - **Propagation after each choice.** Running the local deduction after each choice, with an
@@ -512,3 +570,8 @@ could prune the search was left as an open question.
 - **A local test can be conservative.** `mayHaveSplit` either says "certainly not" or "I
   cannot tell", and the full check decides the rest. It is never wrong, only sometimes
   useless.
+- **Profile before guessing at constant factors.** The only suspect named before the profile,
+  an `Option` per neighbour, was wrong. `sample` and the IR found the real causes in two
+  steps.
+- **A `for` that changes two variables carries them in a pair.** Rewriting the loop so that
+  it changes only one removed most of its cost.
