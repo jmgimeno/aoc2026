@@ -262,7 +262,7 @@ The walk came back to the start, closing a loop with more than 100 cells visited
 than 100 cells left outside. The probe counted in buckets, so only those lower bounds are
 known. The search did not finish.
 
-### The chain idea, measured and dropped
+### The chain idea, measured and dropped for the walk
 
 The owner proposed keeping, for each chain of connected known traces, its two open ends, so
 that entering a chain tells at once where the walk comes out. Before writing it, the
@@ -285,6 +285,9 @@ choices. Building the table of 1,576 open ends took 10 ms.
 
 Calls fell by 31%, but time only by 4%. Following a known trace is very cheap, and the cost
 is in the choices: `candidates`, `neighboursPossible` and `set`.
+
+The idea came back later, for a different purpose, and it then gave the largest gain of the
+day: see "Contracting the chains" below.
 
 ### The region check
 
@@ -357,7 +360,7 @@ The versions agreed on 600 calls, some with cells marked as on the path. Writing
 directions out by hand, instead of a `for` over them, was slower, because of the
 intermediate tuples, so the `for` stayed.
 
-### Calling `reachable` less: the ring of eight cells
+### Calling `reachable` less: the ring of eight cells (later removed)
 
 If the unvisited cells form one region and a cell `c` is marked, only the neighbours of `c`
 can be separated. If its open sides (N, E, S and W) stay joined through the corners between
@@ -386,6 +389,8 @@ It avoided fewer checks than expected. 15,698 of the 28,663 cells the walk marks
 "it cannot tell". The likely reason, not measured: most of the board is known traces, and
 two neighbouring known traces are only joined if they point at each other. Connectivity
 runs along the chains of traces, which meet far from the cell, outside its ring.
+
+`mayHaveSplit` was removed after contracting the chains, as explained below.
 
 ### Bottlenecks one cell wide: measured, not adopted
 
@@ -466,6 +471,92 @@ themselves.
 
 With C, day 9 went from about 3.1 s to about 2.0 s, with the same answers.
 
+### Contracting the chains
+
+The profile made each region search cheaper per cell, but each one still visited about
+10,000 cells. Most of them are known traces, and the earlier measurement of the chain idea
+had already found that they form 790 chains with 1,576 open ends. For the region check, a
+chain behaves like a single unit: a search that enters it at one end can only leave at the
+other. So the check can run on a smaller graph:
+
+- **One node per damaged cell,** with weight 1.
+- **One node per chain** of known traces that point at each other, weighted by its number
+  of cells.
+- **Edges** from each damaged cell to its damaged neighbours, and to every chain with an end
+  that points at it. Two chains are never joined directly: two known traces that point at
+  each other are in the same chain.
+
+`reachable` adds the weights of the nodes it reaches instead of counting cells, so the
+comparison with the number of cells still to visit does not change.
+
+**Why it is correct.** The graph is built once, from the board that `deduceLocal` returns,
+and never updated. Two facts make that enough:
+
+1. **The cells that `walk` sets are on the path by then.** The graph only describes cells
+   off the path, and those keep the shape they had when it was built.
+2. **At every check, each chain is either entirely on the path or entirely off it.** The
+   check only runs at choices, which happen on damaged cells. The walk only enters a chain
+   through one of its ends, coming from a damaged cell, and follows it to the other end
+   without choosing anything. So a chain is never half walked when the check runs, and the
+   mark of any one of its cells, the `probeCell` of the node, tells where the whole chain
+   is.
+
+**The exception is the chain through the start.** The walk leaves the start in one
+direction, so that chain would be half walked from the very first step. The graph cuts it at
+the link from `start` to `start + first`, which the walk crosses first:
+
+- the part from `start + first` on is walked before the first choice, so it is on the path
+  at every check;
+- the part from `start` back, with `start` itself, is only entered at the end of the loop,
+  from its far end, with no choice left. `start` is never marked as on the path, so it is
+  the `probeCell` of that part, which is therefore off the path at every check.
+
+**The graph of the input**, built in 3 to 4 ms:
+
+| | |
+| --- | --- |
+| Nodes | 2,643: 1,853 damaged cells and 790 chains |
+| Adjacency entries | 7,470 |
+| Sum of the weights | 19,016, exactly the cells of the loop |
+
+The sum of the weights was the first check: every cell of the loop belongs to exactly one
+node.
+
+**Checked against the search over cells.** A probe ran the real search computing both
+checks at every choice and comparing them. With `mayHaveSplit` in place, the 2,968 checks
+agreed. Without it, the 4,116 checks agreed too.
+
+**Measured** on the search of part 2 alone, without reading the input or part 1:
+
+| Region check | Time |
+| --- | --- |
+| Over cells, skipping checks with `mayHaveSplit` | about 1.80 s |
+| Contracted, skipping checks with `mayHaveSplit` | about 0.19 s |
+| Contracted, checking at every choice | about 0.25 s |
+
+The contraction made the search about ten times faster.
+
+**`mayHaveSplit` was removed.** On the contracted graph it still saved about 25%, but only
+about 60 ms. It cost about 40 lines, a rule that needs an argument to trust, and the
+`pending` flag threaded through `walk`. Without it, `walk` lost an argument, and the only
+checks left are `neighboursPossible` and `reachable`. `neighbourIndex` stayed, since the
+construction of the graph uses it.
+
+With the contracted graph, day 9 runs in about 0.37 s, for both parts and their parsing,
+with the same answers.
+
+### The times, in order
+
+| Step | Day 9 |
+| --- | --- |
+| Walk with no checks | had not finished after 120 s |
+| `neighboursPossible` | had not finished after 120 s |
+| `reachable` over `Pos` | about 23 s |
+| Flat `Nat` indices | about 4.2 s |
+| `mayHaveSplit` | about 3.1 s |
+| Without the pair in the loop, inlined `opensTo`, `ByteArray` | about 2.0 s |
+| Contracted chains, `mayHaveSplit` removed | about 0.37 s |
+
 ## A side question: corners in a loop
 
 The owner asked whether the number of corners in a loop is always a multiple of four, and
@@ -514,25 +605,23 @@ could prune the search was left as an open question.
 
 ## Not tried
 
-- **Incremental connectivity.** Each check recomputes connectivity from scratch over about
-  10,000 cells, while only a few cells change between checks. A structure that keeps the
-  regions between checks, or a cheaper test that understands chains rather than the ring of
-  eight cells, could remove most of the cost. This was the open question when the day was
-  left.
-- **A cheaper articulation search** replacing `reachable`, as estimated above.
-- **More compact arrays.** After the profile, a search costs about 59 ns per cell. `onPath`
-  is still an `Array Bool`, and the cells are boxed tiles. Moving both to `ByteArray`s would
-  change `Search` and the board, and its gain was not measured.
-- **Contracting the chains for the region check.** For `reachable`, a chain of unvisited
-  known traces behaves like a single edge between its ends. A graph of the damaged cells
-  with chains as edges would have a few thousand nodes instead of about 10,000 cells. The
-  table of chain ends already exists in the probe of the chain idea. The complication is
-  updating it when the walk enters a chain.
-- **Searching from each group at once.** When `mayHaveSplit` cannot tell, it knows the
+- **Incremental connectivity.** Each check still recomputes connectivity from scratch, now
+  over at most 2,643 nodes, while only a few change between checks. A structure that keeps
+  the regions between checks could remove most of what is left.
+- **The articulation rule on the contracted graph.** It pruned 91% of the undone choices,
+  but cost four times a search over cells. On the contracted graph its cost would drop like
+  that of `reachable`, so the balance measured above may have changed. Not measured.
+- **More compact arrays.** After the profile, the search over cells cost about 59 ns per
+  cell. `onPath` is still an `Array Bool`, and the cells are boxed tiles. Moving both to
+  `ByteArray`s would change `Search` and the board, and its gain was not measured, neither
+  over cells nor on the contracted graph.
+- **Searching from each group at once.** When `mayHaveSplit` could not tell, it knew the
   groups around the cell. Searches started from each group, advanced in turns, would stop
-  at the size of the smaller part if the region is split, or as soon as two of them meet.
+  at the size of the smaller part if the region was split, or as soon as two of them met.
+  It lost its purpose when `mayHaveSplit` was removed.
 - **Chains in `mayHaveSplit`.** Two sides of the ring on the same chain, or on chains whose
-  ends meet nearby, could count as joined, so that it cannot tell less often.
+  ends meet nearby, could have counted as joined, so that it could not tell less often. It
+  also lost its purpose when `mayHaveSplit` was removed.
 - **Another order of choices.** The search decides cells in the order the walk meets them.
   Deciding the most constrained cell first, anywhere on the board, was not tried.
 - **Propagation after each choice.** Running the local deduction after each choice, with an
@@ -559,17 +648,27 @@ could prune the search was left as an open question.
 - **When a search does not finish, measure before adding ideas.** Where failures happen,
   and how far from the choice that caused them, pointed to each check in turn. The chain
   idea was measured before being built, and dropped for 4%.
+- **An idea that does not help one bottleneck may fit the next.** Chains saved nothing on
+  the walk, where the cost was in the choices. Once the cost moved to the region check, the
+  same chains made it ten times cheaper.
+- **Shrink the graph before speeding up the search.** Tuning the search over cells gained
+  39%. Contracting the parts with nothing to decide gained a factor of ten.
+- **An invariant can justify a structure that is never updated.** The contracted graph is
+  built once. It stays valid because the check only runs when every chain is entirely on or
+  off the path, with one exception, the start, handled by cutting its chain.
 - **Classify failures by kind.** Each check removed one kind and revealed the next.
 - **Watch for state that must stay unique.** Backtracking that keeps old boards copies the
   array on every write. An undo log in `StateM` keeps one board for the whole search.
 - **Know what to undo and what not.** The board and the path marks are undone by hand. The
-  `pending` flag is an argument, so it needs no undo at all.
+  `pending` flag, while it existed, was an argument, so it needed no undo at all.
 - **Once pruning works, the cost moves to the checks.** After the region check, the search
   barely went wrong, and all the gains came from making the check cheaper or rarer. A rule
   that prunes 91% of what is left was not worth its cost.
-- **A local test can be conservative.** `mayHaveSplit` either says "certainly not" or "I
-  cannot tell", and the full check decides the rest. It is never wrong, only sometimes
+- **A local test can be conservative.** `mayHaveSplit` either said "certainly not" or "I
+  cannot tell", and the full check decided the rest. It was never wrong, only sometimes
   useless.
+- **Remove an optimization when it stops paying for itself.** After the contraction,
+  `mayHaveSplit` saved 60 ms for 40 lines and an argument to trust.
 - **Profile before guessing at constant factors.** The only suspect named before the profile,
   an `Option` per neighbour, was wrong. `sample` and the IR found the real causes in two
   steps.
