@@ -94,6 +94,11 @@ of experience with AoC in Java, Scala, Python and Rust.
   then shared, and every update inside the function copies it. On day 9 a worklist written
   this way was 70 times slower. The IR shows an `inc` just before the call. Write the loop as
   a recursive function that takes the value as an argument.
+- Calling `pop?` on a `mut` heap inside a loop, as `let some (e, rest) := heap.pop? | break`,
+  copies the heap's array on every call: the `| break` branch keeps `heap` alive. Move it out
+  first: `let h := heap; heap := {}; let some (e, rest) := h.pop? | break`. On day 10 the
+  first form made an A* search with `MaxHeap` 7 to 15 times slower. The cause is a guess
+  from timing, not checked in the IR.
 - `Array` operations do not fuse: each `filter` or `filterMap` in a chain builds a new array.
   To count or test, use `countP`, `any` or `all`, which allocate nothing. On day 3 this made
   part 2 about 25% faster. A linear `contains` on short sorted arrays (about 12 elements) was
@@ -172,7 +177,9 @@ of experience with AoC in Java, Scala, Python and Rust.
 - The 2025 ports have only been tested with the statement examples, not the real inputs.
 - A 2026 schedule was not confirmed. Since 2025 the format has been 12 puzzles.
 - `MaxHeap` exists in `Aoc2026/Util/MaxHeap.lean`, but there is no min-heap and no BFS helper
-  yet. The owner wants to write those themselves.
+  yet. The owner wants to write those themselves. `MaxHeap` works as a min-heap with a
+  hand-written `Ord` that compares the priority in reverse. That was measured on day 10 in
+  a scratch directory, not used in the repo.
 - `MaxHeapVerified.lean` proves the heap correct for `Nat`, and `MaxHeapVerifiedOrd.lean` for
   any `[Std.TransOrd α] [Inhabited α]`. A structure with `deriving Ord` does not get
   `Std.TransOrd`, so the generic proofs do not apply to it without proving that instance.

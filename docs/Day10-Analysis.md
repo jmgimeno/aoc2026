@@ -379,9 +379,11 @@ meaningful value, but it is never used. Three replacements were considered:
   choice as the old `0`, but loudly. That was checked in the scratch directory with a small
   `HashMap`, not by breaking the invariant in the solution.
 
-**Not measured:** how many stale entries occur on the input. The "stored" figure in the
-tables counts the keys of `best`, not the pushes, so it cannot tell. Counting the times the
-skip runs would answer it.
+**How many stale entries.** This was first left unmeasured: the "stored" figure in the
+tables counts the keys of `best`, not the pushes, so it cannot tell. It was measured later,
+with the comparison of buckets and heaps in the next section. Between 1% and 13% of the
+entries taken out are stale, from 293 of 10,015 in the first region to 12,063 of 133,119
+in the region with 2 robots.
 
 **Reading an entry.** The first line of the loop is a `let` with a pattern and a fallback,
 like Rust's `let Some(x) = … else { … }`:
@@ -393,6 +395,83 @@ let some (robots, steps) := buckets[f]!.back? | f := f + 1; continue
 If the current bucket has a last entry, it is bound to `(robots, steps)`. If the bucket is
 empty, the branch after `|` moves `f` to the next bucket, and `continue` restarts the
 `while`. The entry is only read here. The next line removes it with `pop`.
+
+### Buckets or a heap, measured
+
+After the solution was committed, the owner asked whether a min-heap built on `MaxHeap`
+from `Util` would change the running time. My guess before measuring was that it would
+barely change it. Even the largest region stores about 124,000 states, so a heap costs
+about 17 comparisons of one `Nat` per operation, while each transition already allocates
+a new `Array Pos` and hashes it.
+
+**Using `MaxHeap` as a min-heap.** `MaxHeap` is generic over `[Ord α]`, so the entry is a
+structure `{ f, steps, robots }` with a hand-written `Ord` that compares `f` in reverse: a
+smaller `f` is a larger entry, which the max-heap gives first. A `deriving Ord` instance
+would not do. It would compare the fields in order, giving the largest `f`, and
+`Array Pos` has no `Ord` anyway. A hand-written instance also lets ties be chosen, which
+gave two versions:
+
+- **`f` only:** ties come out in whatever order the heap's structure gives.
+- **Ties to more steps:** among equal `f`, the entry with more `steps` comes first. This
+  is a classic A* trick, since that entry is closer to the goal.
+
+The three queues give the same answers, on the input and on the example. The counts, from
+one run of copies instrumented with counters (taken out / stale / pushes):
+
+| Robots | Buckets | Heap, `f` only | Heap, ties to more steps |
+| --- | --- | --- | --- |
+| 4 | 10,015 / 293 / 16,444 | 9,219 / 326 / 14,923 | 8,332 / 403 / 13,706 |
+| 12 | 38,046 / 398 / 81,951 | 47,716 / 444 / 99,713 | 27,662 / 423 / 59,003 |
+| 5 | 12,934 / 315 / 23,971 | 12,238 / 332 / 22,174 | 10,556 / 420 / 19,310 |
+| 3 | 27,072 / 1,968 / 35,421 | 30,327 / 2,284 / 38,605 | 26,198 / 2,977 / 33,997 |
+| 2 | 133,119 / 12,063 / 137,067 | 133,874 / 12,374 / 137,569 | 138,679 / 18,696 / 142,636 |
+
+The times, for the whole input, without the counters:
+
+| Version | Runs | Total | Region with 12 robots |
+| --- | --- | --- | --- |
+| Buckets, the repo's function | 5 | 450–618 ms | 212–282 ms |
+| Heap, `f` only, first version | 5 | 6.9–7.1 s | 5.1–5.3 s |
+| Heap, ties to more steps, first version | 5 | 3.4–3.6 s | 1.8–1.9 s |
+| Heap, `f` only, heap moved out first | 3 | 591–696 ms | 324–368 ms |
+| Heap, ties to more steps, heap moved out first | 3 | 446–485 ms | 169–198 ms |
+
+**The first heap version copied its array.** The heaps took out about as many entries as
+the buckets, yet they were 7 to 15 times slower. That pointed to copies rather than to the
+comparisons. The loop read:
+
+```lean
+repeat
+  let some (e, rest) := heap.pop? | break
+  heap := rest
+```
+
+Moving the heap out of the `mut` variable before `pop?` made it 7 to 12 times faster:
+
+```lean
+repeat
+  let h := heap
+  heap := {}
+  let some (e, rest) := h.pop? | break
+  heap := rest
+```
+
+So in the first version the heap was shared during `pop?`, and every `pop` copied the
+whole array. The likely cause is the `| break` branch: it keeps `heap` alive, because the
+loop returns its variables when it breaks. That is the trap the docstring of
+`MaxHeap.pop?` warns about for the `none` branch of a `match`. This explanation was not
+checked in the IR. Two runs during the measurement had to be discarded: the build had
+failed, and they ran the previous binary.
+
+**Ties matter more than the queue.** With `f` alone, the heap takes out 47,716 entries in
+the region with 12 robots, against 38,046 for the buckets. The buckets take entries last
+in, first out, which tends to favour the newest, deepest ones. Breaking ties towards more
+steps cuts the count to 27,662, the fewest of the three, and makes that region the
+fastest. Over the whole input that version only ties with the buckets.
+
+**Conclusion.** A heap brings no gain here, and the repo keeps the buckets. Once moved out
+of the `mut` variable, the heap with ties to more steps matches them, and it is the more
+general of the two, since it does not need `f` to never decrease along a path.
 
 ## Checks
 
@@ -412,7 +491,11 @@ empty, the branch after `|` moves `f` to the next bucket, and `continue` restart
 
 - **A min-heap instead of buckets.** It would give the same answers. Buckets only work
   because `steps + bound` never decreases along a path, and a heap does not need that. The
-  owner wants to write the min-heap themselves.
+  owner wants to write the min-heap themselves. This was later measured, with `MaxHeap`
+  and a reversed `Ord`, in "Buckets or a heap, measured". The repo still has no min-heap.
+- **Ties broken towards more steps in the buckets.** The heap with that tie-break expanded
+  the fewest states in the region with 12 robots. The buckets could do the same, with a
+  second level indexed by `steps`, but this was not tried.
 - **Checking the property on the input from the repo**, for example in `Tests.lean`. Today
   a different input would only be caught by running the check by hand.
 - **Profiling A*** with `sample` or the IR trace. At 0.5 s there was no need. The states are
@@ -436,6 +519,12 @@ empty, the branch after `|` moves `f` to the next bucket, and `continue` restart
   state. The maze distance needs a table built once, and made the hardest region 190 times
   faster.
 - **A bucket queue replaces a heap** when the priorities are small whole numbers that never
-  decrease along a path.
+  decrease along a path. Here a correct heap was as fast, so the choice is about
+  simplicity, not speed.
+- **A heap in a `mut` variable can be copied on every `pop?`.** Calling `heap.pop?` with a
+  `| break` fallback made the heap 7 to 15 times slower. Moving it out of the variable
+  first fixed it. Only timing showed it: the answers were right.
+- **How ties are broken changes how much A* explores.** The same heuristic took out from
+  27,662 to 47,716 entries in one region, depending only on the order among equal `f`.
 - **A search for a few robots is cheap to measure in a scratch executable,** one region at a
   time and with a time limit, before writing it in the repo.
