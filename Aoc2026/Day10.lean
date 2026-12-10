@@ -194,7 +194,7 @@ def Region.fewestInstructionsBroadcast (r : Region) : Option Nat := Id.run do
   while f < buckets.size do
     let some (robots, steps) := buckets[f]!.back? | f := f + 1; continue
     buckets := buckets.modify f (·.pop)
-    if best.getD robots 0 < steps then continue
+    if best[robots]! < steps then continue
     if bound robots == 0 then return some steps
     for d in Pos.dirs4 do
       let next := r.broadcast robots d

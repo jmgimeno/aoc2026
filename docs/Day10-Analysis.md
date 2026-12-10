@@ -13,7 +13,7 @@ compiled code on an Intel i7-8700 unless they say otherwise.
 Five regions. The table gives counts only, not the regions themselves.
 
 | Region | Size | Open tiles | Robots | Tiles per area |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | 1 | 33 × 9 | 124 | 4 | 31 |
 | 2 | 73 × 7 | 204 | 12 | 17 |
 | 3 | 41 × 9 | 155 | 5 | 31 |
@@ -132,7 +132,7 @@ On the input, the full program printed nothing in 2 minutes. Timing each region 
 from a scratch executable, showed why:
 
 | Robots | Upper bound on states | BFS |
-|---|---|---|
+| --- | --- | --- |
 | 4 | 31⁴ = 923,521 | 31, in 1.2 s |
 | 12 | 17¹² ≈ 5.8 × 10¹⁴ | stopped after 89 s, using 8.7 GB |
 | 5 | 31⁵ ≈ 2.9 × 10⁷ | not reached |
@@ -186,7 +186,7 @@ Two details of that version went into the repo unchanged:
 **On the examples,** BFS and A* both gave 21, 16 and 34. The states stored:
 
 | Region | BFS | A*, maze distance |
-|---|---|---|
+| --- | --- | --- |
 | 1 | 2,496 | 155 |
 | 2 | 8,168 | 331 |
 | 3 | 25,673 | 2,575 |
@@ -194,7 +194,7 @@ Two details of that version went into the repo unchanged:
 **On the input,** A* with the maze distance finished every region:
 
 | Robots | Answer | Heuristic at the start | Expanded | Stored | Time |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | 4 | 31 | 16 | 9,721 | 15,706 | 22 ms |
 | 12 | 28 | 16 | 37,647 | 80,692 | 239 ms |
 | 5 | 32 | 16 | 12,618 | 23,085 | 30 ms |
@@ -211,7 +211,7 @@ The owner asked for the same measurement with Manhattan distance. It gave the sa
 in every region, and was much slower:
 
 | Robots | Heuristic at the start (Manhattan / maze) | Expanded (Manhattan / maze) | Stored (Manhattan / maze) | Time (Manhattan / maze) |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | 4 | 12 / 16 | 85,013 / 9,721 | 116,200 / 15,706 | 226 ms / 22 ms |
 | 12 | 8 / 16 | 5,572,009 / 37,647 | 9,998,718 / 80,692 | 44.9 s / 0.24 s |
 | 5 | 12 / 16 | 350,125 / 12,618 | 527,490 / 23,085 | 1.5 s / 30 ms |
@@ -244,6 +244,155 @@ was replaced and never committed.
 The full program takes 0.52 s of CPU time for both parts, and 0.81 s in total. The guards
 now take 1.3 s to compile the file, against 7.6 s with the BFS. The site accepted the
 answer.
+
+### The bucket queue
+
+`buckets` is A*'s priority queue, written without a heap. Its type is
+`Array (Array (Array Pos × Nat))`, which in Rust would be `Vec<Vec<(Vec<Pos>, usize)>>`.
+
+- **An entry** is a pair `(robots, steps)`: a state, and the number of instructions it took
+  to reach it.
+- **The outer index is the priority.** `buckets[f]` holds the entries whose
+  `f = steps + bound robots` equals `f`. All entries in a bucket have the same priority,
+  and their order inside it does not matter.
+
+The loop uses it like a heap:
+
+- **Extracting the minimum:** `f` is the bucket being emptied, starting at the bound of
+  the initial state, whose `steps` is 0. The loop takes an entry from the back of
+  `buckets[f]` and removes it with `pop`. When that bucket is empty, `f` moves on to the
+  next one. The lowest bucket that is not empty holds the entries with the smallest
+  priority.
+- **Inserting:** add empty buckets until index `f'` exists, then push the new entry there.
+- **Empty queue:** when `f` passes the last bucket, the function returns `none`.
+
+**Why `f` never goes back.** A heap is needed when a new entry can have a smaller priority
+than the ones already taken out. Here that cannot happen. After one instruction each
+robot's distance to its shelter falls by at most 1, so the bound falls by at most 1,
+while `steps` grows by exactly 1:
+
+```text
+f' = (steps + 1) + bound next  ≥  (steps + 1) + (bound robots − 1)  =  f
+```
+
+So every new entry lands in bucket `f` or a later one, never in an earlier one, and
+scanning the buckets in order is enough. When `f' = f`, the entry goes into the bucket
+being emptied, and it is taken out later in the same scan.
+
+**Stale entries.** The same state can be pushed more than once, when a shorter path to it
+is found later. Nothing is removed from the buckets then. Instead, `best` keeps the fewest
+steps for each state, and an entry whose `steps` is worse than that is skipped when it is
+taken out. A heap would need the same trick, since a binary heap cannot lower the priority
+of an entry in place either. The next section explains it in detail.
+
+**Compared with a heap.** A min-heap costs O(log n) per operation and works for any
+priorities. Buckets cost O(1) per operation, but they rely on two facts:
+
+- the priorities are small whole numbers;
+- they never decrease along a path, which is what the heuristic being consistent gives.
+
+Both hold here. The largest priority used is about 475, in the region with 2 robots.
+
+### `best` and stale entries
+
+`best` and the stale entries are two halves of one technique: rather than updating an entry
+already in the queue, push a new one and ignore the old one when it comes out. The Dijkstra
+example in the documentation of Rust's `BinaryHeap` does the same, with
+`if cost > dist[position] { continue; }`.
+
+**What `best` is.** `best : Std.HashMap (Array Pos) Nat` maps each state seen so far to the
+fewest instructions found so far to reach it, the `g` of A*. It does two jobs:
+
+- It is the `seen` set of the BFS: a state not in `best` has never been reached.
+- It is the distance table of Dijkstra: for a state already reached, it holds the best
+  number of steps known.
+
+It starts with the initial state at 0 steps.
+
+**When a state is pushed.**
+
+```lean
+if (best.get? next).all (steps + 1 < ·) then
+```
+
+`Option.all p` is `true` for `none`, and `p x` for `some x`. So the condition reads: either
+`next` has never been seen, or this path reaches it in strictly fewer steps than the best
+known. Only then does the code record the new number in `best` and push `(next, steps + 1)`
+into the bucket for its priority.
+
+**How a stale entry appears.** A* takes states out in order of `f = steps + bound`, not in
+order of `steps`. So a state can first be reached by a long path, and later by a shorter
+one. For example:
+
+1. A state `A` with `steps = 5` and `bound = 3`, so `f = 8`, is taken out first. One of its
+   moves reaches `X` in 6 steps. `X` is new, so `best[X] := 6`, and `(X, 6)` goes into
+   bucket `6 + bound X`.
+2. Later a state `B` with `steps = 3` and `bound = 5`, also `f = 8`, is taken out. One of
+   its moves reaches `X` in 4 steps. Since `4 < 6`, `best[X] := 4`, and `(X, 4)` goes into
+   bucket `4 + bound X`.
+
+Now the buckets hold two entries for `X`, and `(X, 6)` is stale: it describes a path that
+is no longer the best one. A heap could in principle lower the old entry's priority in
+place, which is called "decrease-key". But neither an array of buckets nor Rust's
+`BinaryHeap` supports that cheaply, so the old entry stays where it is.
+
+**How a stale entry is skipped.**
+
+```lean
+if best[robots]! < steps then continue
+```
+
+When an entry comes out, it is compared with `best`. If `best[X] = steps`, the entry is the
+current best path, and it is expanded. If `best[X] < steps`, a shorter path was found after
+the entry was pushed, so it is stale and skipped. Two facts make this safe:
+
+- **The fresh entry always comes out first.** The bound depends only on the state, so both
+  entries for `X` have the same `bound X`, and the one with fewer steps has the smaller
+  `f`. `(X, 4)` is in bucket `4 + bound X`, before `(X, 6)` in bucket `6 + bound X`. When
+  the stale entry comes out, `X` has already been expanded from its best path, and skipping
+  the entry loses nothing.
+- **A state is expanded at most once.** With a consistent heuristic, the first time a state
+  comes out its `steps` is already the fewest possible, so no later path can improve it.
+  Every later entry for that state is stale. That is why no separate "closed" set is
+  needed.
+
+Comparing with `<` instead of `≠` is enough, because the value in `best` only ever
+decreases.
+
+**How the lookup is written.** Every entry in the buckets was put into `best` when it was
+pushed, so the key is always there. The first version read it with
+`best.getD robots 0`. The owner pointed out that the `0` was misleading: it looks like a
+meaningful value, but it is never used. Three replacements were considered:
+
+- **A very large default, such as a maximum integer.** `Nat` has no largest value, so it
+  would be an arbitrary number, misleading in the other direction. With it, a missing state
+  would count as fresh and be expanded. With `0` it counts as stale and is skipped. Neither
+  is more correct, since the case never happens.
+- **`(best.get? robots).any (· < steps)`**, with no default at all. It reads "a shorter path
+  is already known", and mirrors the push condition, which uses `get?` and `.all`. But a
+  missing key would silently count as fresh, which hides the invariant instead of stating
+  it.
+- **`best[robots]!`**, chosen. It states the invariant: the key is always there. It costs
+  the same lookup as `getD`. On 4.35, a missing key prints
+  `PANIC … key is not present in hash table`. As CLAUDE.md warns, the program then keeps
+  running with the default value, `0` for `Nat`. So it is not a hard stop: it makes the same
+  choice as the old `0`, but loudly. That was checked in the scratch directory with a small
+  `HashMap`, not by breaking the invariant in the solution.
+
+**Not measured:** how many stale entries occur on the input. The "stored" figure in the
+tables counts the keys of `best`, not the pushes, so it cannot tell. Counting the times the
+skip runs would answer it.
+
+**Reading an entry.** The first line of the loop is a `let` with a pattern and a fallback,
+like Rust's `let Some(x) = … else { … }`:
+
+```lean
+let some (robots, steps) := buckets[f]!.back? | f := f + 1; continue
+```
+
+If the current bucket has a last entry, it is bound to `(robots, steps)`. If the bucket is
+empty, the branch after `|` moves `f` to the next bucket, and `continue` restarts the
+`while`. The entry is only read here. The next line removes it with `pop`.
 
 ## Checks
 
