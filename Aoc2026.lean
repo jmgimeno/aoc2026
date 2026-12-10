@@ -17,3 +17,4 @@ import Aoc2026.Day06
 import Aoc2026.Day07
 import Aoc2026.Day08
 import Aoc2026.Day09
+import Aoc2026.Day10
