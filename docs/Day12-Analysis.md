@@ -213,7 +213,9 @@ room is 38 steps.
 ## Combining the children
 
 `Description.combine names child` builds the description of a block whose children are the
-rooms named in `names`, each described by `child`.
+rooms named in `names`, each described by `child`. It was first written as a single
+function of about 45 lines. It was later split into small functions, described in "One
+function per step" below. The method did not change.
 
 **The graph:**
 
@@ -225,6 +227,8 @@ rooms named in `names`, each described by `child`.
   one step in both directions. The offsets match because all children have the same size.
 - **The block's doors** are the doors of the border children on the outer sides, side by
   side, with offset `position × size + offset`.
+- **The searches:** Dijkstra from each of the block's doors fills one row of its matrix,
+  and `prune` drops the doors that reach no other door.
 
 **Dijkstra.** Here the edges have different lengths, so a search by layers no longer works.
 A bucket queue, as on day 10, would need an array as long as the distances, which reach
@@ -236,6 +240,141 @@ day 10. The heap is moved out of its variable before `pop?`, to avoid the copy t
 **An assumption.** All children must have the same size. The docstring says so, and the
 code does not check it. It holds in the input, where every room is 19 × 19, so every
 description at a given level has the same size.
+
+### The graph as numbers
+
+`shortestFrom` knows nothing about rooms or doors. It works on a graph whose nodes are plain
+numbers, and the `Block` functions are what translate doors into numbers and back. Its signature first
+used `Nat` for three different things. The owner asked what each one was, and the code now
+names the node numbers with an `abbrev`:
+
+```lean
+abbrev Node := Nat
+
+def shortestFrom (adj : Array (Array (Node × Nat))) (source : Node) : Array (Option Nat)
+```
+
+An `abbrev` changes nothing at runtime: a `Node` is a `Nat`. It only says what the number
+means. The pitfall in CLAUDE.md about dot notation through an `abbrev` does not apply,
+since nothing calls a method on a `Node`. A structure `Edge` with fields `to` and `steps`
+was the other option considered. It would have replaced the pairs, at the cost of one more
+type.
+
+**Nodes.** Each door of each child of the block is one node, numbered from 0. The children
+are taken row by row, and the doors of each child in the order of its description. `base`
+is the running sum of the children's door counts, so the doors of child `c` are the nodes
+`base[c]` to `base[c] + doors − 1`, and node `base[c] + i` is door `i` of child `c`. A
+child with no doors takes no numbers: its `base` equals the next child's.
+
+**`adj`**, the adjacency lists:
+
+- The outer index is a node: `adj[n]` holds the edges that leave node `n`.
+- Each edge is a pair `(to, steps)`. `to` is the node it reaches. `steps` is either the
+  child's own distance between two of its doors, or 1 for the crossing between facing doors
+  of neighbouring children. Crossings are added in both directions, distances inside a
+  child in every direction where they are `some`.
+
+**`source`** is the node a search starts from. `combine` calls `shortestFrom` once for each
+door on the block's border, with the node it recorded for that door.
+
+**The result** is indexed by node, like `adj`: `best[n]` is the fewest steps from `source`
+to node `n`, or `none`. `combine` reads it only at the nodes of the border doors, to fill
+one row of the block's matrix.
+
+**An example: room `T` of the sample at level 1.** Its map of names, row by row, is
+`9 2 t t 9 / 2 9 2 9 t / T T t 2 T / t t t 2 9 / 9 9 t 9 t`. At level 0, rooms `T`, `t`
+and `2` have four doors each, in the order north, east, south, west, and room `9` has none.
+So:
+
+- The doors per child are `0 4 4 4 0 / 4 0 4 0 4 / 4 4 4 4 4 / 4 4 4 4 0 / 0 0 4 0 4`, 68
+  nodes in all.
+- `base` is `0 0 4 8 12 / 12 16 16 20 20 / 24 28 32 36 40 / 44 48 52 56 60 /
+  60 60 60 64 64`. The first child, a `9`, takes no numbers, so the second child, a `2`,
+  has the nodes 0 to 3: 0 is its north door, 1 its east door, 2 its south door and 3 its
+  west door. The third child, a `t`, has the nodes 4 to 7.
+- Inside room `2`, north and west are 4 steps apart, and so are east and south. The other
+  pairs are not connected. So `adj[0]` holds `(3, 4)`, and `adj[1]` holds `(2, 4)`.
+- The east door of that `2` faces the west door of the `t` to its right, node 7. So `adj[1]`
+  also holds `(7, 1)`, and `adj[7]` holds `(1, 1)`. Below the `2` is a `9`, with no doors,
+  so there is no edge to the south.
+- On the west side of the block, the third row starts with a `T`, child 10, with `base`
+  24. Its west door is node 27, and it becomes the block's door at offset `2 × 5 + 2 = 12`.
+  On the east side, the third row ends with another `T`, child 14, whose east door is node
+  41, also at offset 12.
+- After the searches and the pruning, the block keeps two doors, west 12 and east 12, and
+  the distance between them is 40: the statement's answer with no expansion.
+
+### One function per step
+
+After the solution was committed, the owner found `combine` too big, and asked whether it
+could be split into smaller functions that describe what it does. It did five things one
+after the other: numbering the doors, the edges inside the children, the edges between
+neighbours, the block's doors, and the searches with the pruning.
+
+The first four need the same data: the width in children, the children's size, their
+descriptions and the numbering. So that data became a structure, and each step a function
+on it:
+
+```lean
+structure Block where
+  width : Nat                 -- children per side
+  childSize : Nat             -- tiles per side of each child
+  kids : Array Description    -- row by row
+  base : Array Node           -- the doors of child `c` are `base[c]`, `base[c] + 1`, …
+  nodes : Nat                 -- doors of all children
+```
+
+- **`Block.of`** builds it: the children's descriptions, and `base` and `nodes` from a fold
+  that carries the running total.
+- **`Block.innerEdges`** gives the edges inside the children, as triples
+  `(from, to, steps)`.
+- **`Block.facing`** appends the crossings between a child and one neighbour, given the
+  two facing sides. **`Block.crossings`** calls it for each child with its neighbour to the
+  east, `(east, west)`, and to the south, `(south, north)`, so each pair of neighbours is
+  visited once.
+- **`Block.graph`** turns all the triples into the adjacency lists that `shortestFrom`
+  takes. Building the adjacency lists is now in one place, instead of spread over two
+  loops.
+- **`Block.border side`** gives the block's doors on one side, each with its node.
+
+`combine` is now the summary of the method:
+
+```lean
+def Description.combine (names : Grid Char) (child : Char → Description) : Description :=
+  let b := Block.of names child
+  let adj := b.graph
+  let all := #[Side.north, .east, .south, .west].flatMap b.border
+  let allDist := all.map fun (_, from_) =>
+    let best := shortestFrom adj from_
+    all.map fun (_, to) => best[to]!
+  Description.prune (b.width * b.childSize) (all.map (·.1)) allDist
+```
+
+The edges are now built as a list of triples first, and turned into adjacency lists
+afterwards. The edges also end up in a different order in each list, which does not change
+any distance.
+
+**The first split was 28% slower.** The edge functions were first written with nested
+`flatMap` and `filterMap`, for example one `flatMap` over the children, one over the doors
+`i` and a `filterMap` over the doors `j`. Part 1, timed five times each in a scratch
+project:
+
+| Version | Part 1 |
+| --- | --- |
+| One function, loops | 100–101 ms |
+| Split, nested `flatMap` | 128–129 ms |
+| Split, loops pushing into one array | 100–103 ms |
+
+Each `flatMap` builds a small array for every element and then joins them, which matches
+the CLAUDE.md pitfall that array operations do not fuse. That explanation was not checked
+with the profiler. Writing `innerEdges`, `facing` and `crossings` as loops that push into a
+single array brought the time back. `facing` takes the array and appends to it, so that
+`crossings` does not join small arrays either. The split was kept, with the loops.
+
+The behaviour was checked again after the split: all the guards pass, including the
+comparison with `sampleDeployed` and both answers of the statement. On the input, the
+level-1 descriptions of all 36 rooms still equal the directly deployed maps, and the doors
+per level are unchanged.
 
 ### Checking the combination
 

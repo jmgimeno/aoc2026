@@ -118,7 +118,8 @@ structure Door where
   offset : Nat
   deriving BEq, Repr, Inhabited
 
-/-- The tile of a door, in a block with `size` tiles per side. -/
+/-- The position of a door in a block with `size` tiles per side, with `(0, 0)` at the
+block's top-left corner. -/
 def Door.pos (size : Nat) (d : Door) : Pos :=
   match d.side with
   | .north => ⟨d.offset, 0⟩
@@ -180,20 +181,30 @@ def Description.ofMundane (room : Grid Tile) : Description :=
     all.map fun to => (steps.get? (to.pos n)).join
   Description.prune n all allDist
 
+/-- A node of the graph that `combine` searches: a number from 0 for each door of each child
+of the block. An `abbrev`, so it is a `Nat` everywhere, and the name only says what the
+number means. -/
+abbrev Node := Nat
+
 /-- An entry of Dijkstra's queue. The order is reversed, so that `MaxHeap` gives the entry
 with the fewest steps first. -/
 structure QueueEntry where
   steps : Nat
-  node : Nat
+  node : Node
 
 instance : Ord QueueEntry := ⟨fun a b => compare b.steps a.steps⟩
 
-/-- The fewest steps from `source` to every node of a graph given as adjacency lists of
-`(node, steps)`, or `none` for the nodes it cannot reach. Dijkstra's algorithm.
+/-- The fewest steps from `source` to every node of a graph, or `none` for the nodes it
+cannot reach. Dijkstra's algorithm.
+
+The graph has the nodes `0` to `adj.size - 1`. `adj[n]` lists the edges that leave node `n`,
+each as a pair `(to, steps)`: the node it reaches, and how many steps it takes. The result
+is indexed the same way: `best[n]` is the fewest steps from `source` to node `n`.
 
 `heap` is moved out of its variable before `pop?`: with `heap.pop? | break`, the `break`
 branch keeps it alive, and every `pop?` copies the heap (CLAUDE.md, day 10). -/
-def shortestFrom (adj : Array (Array (Nat × Nat))) (source : Nat) : Array (Option Nat) := Id.run do
+def shortestFrom (adj : Array (Array (Node × Nat))) (source : Node) : Array (Option Nat) :=
+    Id.run do
   let mut best : Array (Option Nat) := (Array.replicate adj.size none).set! source (some 0)
   let mut heap : MaxHeap QueueEntry := MaxHeap.empty.push ⟨0, source⟩
   repeat
@@ -210,61 +221,109 @@ def shortestFrom (adj : Array (Array (Nat × Nat))) (source : Nat) : Array (Opti
         heap := heap.push ⟨steps, to⟩
   return best
 
+/-- A block being combined: a square of children, each a room at the level below, and a
+number for each of their doors, the nodes of the graph that `combine` searches. -/
+structure Block where
+  /-- Children per side. -/
+  width : Nat
+  /-- Tiles per side of each child. All children must have the same size. -/
+  childSize : Nat
+  /-- The children's descriptions, row by row. -/
+  kids : Array Description
+  /-- The doors of child `c` are the nodes `base[c]`, `base[c] + 1`, …, in the order of its
+  description. A child with no doors takes no numbers. -/
+  base : Array Node
+  /-- The number of nodes: the doors of all the children. -/
+  nodes : Nat
+
+/-- The block whose children are the rooms named in `names`, each one described by `child`,
+with its doors numbered. -/
+def Block.of (names : Grid Char) (child : Char → Description) : Block :=
+  let kids := names.cells.map child
+  let (base, nodes) := kids.foldl (init := (#[], 0)) fun (base, total) k =>
+    (base.push total, total + k.doors.size)
+  { width := names.width, childSize := (kids[0]?.map (·.size)).getD 0, kids, base, nodes }
+
+/-- The edges inside the children, as `(from, to, steps)`: one for each pair of doors of a
+child that its description connects.
+
+The edge functions are loops that push into one array. Written with nested `flatMap`, they
+built many small arrays, and part 1 took 128 ms instead of 100 ms. -/
+def Block.innerEdges (b : Block) : Array (Node × Node × Nat) := Id.run do
+  let mut edges := #[]
+  for c in [0:b.kids.size] do
+    let k := b.kids[c]!
+    for i in [0:k.doors.size] do
+      for j in [0:k.doors.size] do
+        if i != j then
+          if let some steps := k.dist[i]![j]! then
+            edges := edges.push (b.base[c]! + i, b.base[c]! + j, steps)
+  return edges
+
+/-- Appends to `edges` the crossings between child `c` and child `c'`, its neighbour beyond
+side `out`, in both directions: one step from each door of `c` on side `out` to the door of
+`c'` on the opposite side `into` at the same offset. The offsets match because the children
+have the same size. -/
+def Block.facing (b : Block) (edges : Array (Node × Node × Nat)) (c c' : Nat) (out into : Side) :
+    Array (Node × Node × Nat) := Id.run do
+  let mut edges := edges
+  let k := b.kids[c]!
+  for i in [0:k.doors.size] do
+    let d := k.doors[i]!
+    if d.side == out then
+      if let some j := b.kids[c']!.doors.findIdx? fun e => e.side == into && e.offset == d.offset then
+        edges := edges.push (b.base[c]! + i, b.base[c']! + j, 1)
+        edges := edges.push (b.base[c']! + j, b.base[c]! + i, 1)
+  return edges
+
+/-- The crossings between neighbouring children: each child with the one to its east and the
+one to its south, so that each pair of neighbours is visited once. -/
+def Block.crossings (b : Block) : Array (Node × Node × Nat) := Id.run do
+  let n := b.width
+  let mut edges := #[]
+  for c in [0:b.kids.size] do
+    if c % n + 1 < n then edges := b.facing edges c (c + 1) .east .west
+    if c / n + 1 < n then edges := b.facing edges c (c + n) .south .north
+  return edges
+
+/-- The graph of the block as adjacency lists, the form `shortestFrom` takes: `adj[n]` holds
+`(to, steps)` for each edge that leaves node `n`. -/
+def Block.graph (b : Block) : Array (Array (Node × Nat)) :=
+  (b.innerEdges ++ b.crossings).foldl (init := Array.replicate b.nodes #[])
+    fun adj (from_, to, steps) => adj.modify from_ (·.push (to, steps))
+
+/-- The doors of the block on `side`, each with its node: the doors on that side of the
+children along it, at offset `position × childSize + offset`. -/
+def Block.border (b : Block) (side : Side) : Array (Door × Node) :=
+  let n := b.width
+  (Array.range n).flatMap fun t =>
+    let c := match side with
+      | .north => t
+      | .south => (n - 1) * n + t
+      | .west => t * n
+      | .east => t * n + n - 1
+    let k := b.kids[c]!
+    (Array.range k.doors.size).filterMap fun i =>
+      let d := k.doors[i]!
+      if d.side == side then some ({ side, offset := t * b.childSize + d.offset }, b.base[c]! + i)
+      else none
+
 /-- The description of a block whose children are the rooms named in `names`, each one
 described by `child`. All children must have the same size.
 
 The graph has a node for each door of each child. Its edges are the distances inside each
 child, and one step between two facing doors of neighbouring children. A shortest path may
 go in and out of a child several times, and Dijkstra finds it, so a child's description
-only needs the distances inside the child. The doors of the block are the doors of its
-border children on the outer sides. -/
-def Description.combine (names : Grid Char) (child : Char → Description) : Description := Id.run do
-  let n := names.width
-  let kids := names.cells.map child
-  let size := (kids[0]?.map (·.size)).getD 0
-  -- Number the nodes: the doors of child `c` are `base[c]`, `base[c] + 1`, …
-  let mut base : Array Nat := #[]
-  let mut total := 0
-  for k in kids do
-    base := base.push total
-    total := total + k.doors.size
-  let mut adj : Array (Array (Nat × Nat)) := Array.replicate total #[]
-  for c in [0:kids.size] do
-    let k := kids[c]!
-    -- Inside the child.
-    for i in [0:k.doors.size] do
-      for j in [0:k.doors.size] do
-        if i != j then
-          if let some w := k.dist[i]![j]! then
-            adj := adj.modify (base[c]! + i) (·.push (base[c]! + j, w))
-    -- To the neighbour on the east and the one on the south: facing doors, one step.
-    let neighbours := (if c % n + 1 < n then #[(c + 1, Side.east, Side.west)] else #[]) ++
-      (if c / n + 1 < n then #[(c + n, Side.south, Side.north)] else #[])
-    for (c', out, into) in neighbours do
-      for i in [0:k.doors.size] do
-        let d := k.doors[i]!
-        if d.side == out then
-          if let some j := kids[c']!.doors.findIdx? (fun e => e.side == into && e.offset == d.offset) then
-            adj := adj.modify (base[c]! + i) (·.push (base[c']! + j, 1))
-            adj := adj.modify (base[c']! + j) (·.push (base[c]! + i, 1))
-  -- The block's doors, side by side, each with its node.
-  let border (side : Side) : Array (Door × Nat) :=
-    (Array.range n).flatMap fun t =>
-      let c := match side with
-        | .north => t
-        | .south => (n - 1) * n + t
-        | .west => t * n
-        | .east => t * n + n - 1
-      let k := kids[c]!
-      (Array.range k.doors.size).filterMap fun i =>
-        let d := k.doors[i]!
-        if d.side == side then some ({ side, offset := t * size + d.offset }, base[c]! + i)
-        else none
-  let all := #[Side.north, .east, .south, .west].flatMap border
+only needs the distances inside the child. One search from each door of the block fills
+one row of its matrix. -/
+def Description.combine (names : Grid Char) (child : Char → Description) : Description :=
+  let b := Block.of names child
+  let adj := b.graph
+  let all := #[Side.north, .east, .south, .west].flatMap b.border
   let allDist := all.map fun (_, from_) =>
     let best := shortestFrom adj from_
     all.map fun (_, to) => best[to]!
-  return Description.prune (n * size) (all.map (·.1)) allDist
+  Description.prune (b.width * b.childSize) (all.map (·.1)) allDist
 
 /-! ## Part 1 -/
 
