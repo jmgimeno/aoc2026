@@ -87,6 +87,13 @@ of experience with AoC in Java, Scala, Python and Rust.
   (`['R', 'o', 'o', 'm', ' ', '"', c, '"', ':']`). It is simpler than cutting the string.
 - A day with no part 2, such as the last one, returns a `String` from `part2` that says so,
   not `0`, which looks like an answer. `Solution.of` accepts any type with `ToString`.
+- When a function does several steps that share the same data, put that data in a structure
+  and write one function per step, so the main function reads as a summary of the method,
+  as day 12's `Block` does for `combine`. Time the code before and after: the first split of
+  `combine` was 28% slower, and the answers did not show it.
+- When a signature uses `Nat` for different things, name the kind that is not a count or a
+  size with an `abbrev`, as day 12's `Node`. It costs nothing at runtime. The pitfall about
+  dot notation through an `abbrev` only matters if methods are called on it.
 - For backtracking over a large structure, thread it through `StateM` and undo each change
   by hand when a branch fails, as `walk` did on day 9 (commit `65c2aa2`, before the search
   was replaced by deduction). Keeping the old state to restore it
@@ -116,7 +123,10 @@ of experience with AoC in Java, Scala, Python and Rust.
 - `Array` operations do not fuse: each `filter` or `filterMap` in a chain builds a new array.
   To count or test, use `countP`, `any` or `all`, which allocate nothing. On day 3 this made
   part 2 about 25% faster. A linear `contains` on short sorted arrays (about 12 elements) was
-  faster than `binSearchContains`.
+  faster than `binSearchContains`. Nested `flatMap` builds and joins a small array for each
+  element. To build an array of results in a hot path, push into one array in a loop, and
+  pass it to helpers that append to it. On day 12, edges built with nested `flatMap` made
+  part 1 take 128 ms instead of 100 ms. The cause was found by timing, not with the profiler.
 - A `for` that changes two `mut` variables carries them in a tuple, and the compiler may free
   and rebuild it on most iterations. In day 9's region search that was about a quarter of
   the time. Make the inner loop change only one variable, for example by marking a cell as
