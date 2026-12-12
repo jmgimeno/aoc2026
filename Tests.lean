@@ -61,6 +61,7 @@ def main : IO UInt32 := do
     ← check "2026 day10 part2" "data/day10.txt" "949939200" Day10.solution.part2,
     ← check "2026 day11 part1" "data/day11.txt" "15206733" Day11.solution.part1,
     ← check "2026 day11 part2" "data/day11.txt" "134650287810228" Day11.solution.part2,
+    ← check "2026 day12 part1" "data/day12.txt" "885753094264864" Day12.solution.part1,
     ← check "2025 day01 part1" "data2025/day01.txt" "3" Examples2025.Day01.solution.part1,
     ← check "2025 day01 part2" "data2025/day01.txt" "6" Examples2025.Day01.solution.part2,
     ← check "2025 day04 part1" "data2025/day04.txt" "13" Examples2025.Day04.solution.part1,

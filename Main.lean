@@ -14,7 +14,8 @@ def days : List (String × Solution) := [
   ("day08", Day08.solution),
   ("day09", Day09.solution),
   ("day10", Day10.solution),
-  ("day11", Day11.solution)
+  ("day11", Day11.solution),
+  ("day12", Day12.solution)
 ]
 
 def main : List String → IO UInt32
