@@ -1,0 +1,363 @@
+# Day 12: describing rooms by their doors, level by level
+
+The workshop is built from room types. Each type has two diagrams. One is a map of room
+names, used in recursive mode: the room becomes a grid of other rooms. The other is a map of
+walls and empty tiles, used in mundane mode. The workshop starts as room `T` in recursive
+mode. After eight recursive expansions, every room is deployed in mundane mode. The puzzle
+asks for the fewest steps from the leftmost column to the rightmost one. Day 12 is the last
+puzzle, and it has no part 2.
+
+Everything below was done in one session. Timings are compiled code on an Intel i7-8700,
+unless they say otherwise. Several measurements were made with Python scripts and Lean
+programs in a scratch directory. They are not in the repo.
+
+## The input
+
+The input has 36 room types, including `T`. Every diagram is 19 × 19, both the map of
+names and the map of tiles. Every name used in a map of names is defined. The example has 4
+room types, of size 5 × 5.
+
+**Every mundane room of the input has exactly one opening on each side, at its centre**
+(position 9 of 0 to 18). The statement promises one opening per side. That they are all at
+the centre means that two neighbouring rooms always have facing doors. The example's
+openings are also at the centre, position 2 of 0 to 4.
+
+The doors of a room are not always connected inside it. Counting, from the north door, how
+many of the four doors can be reached, the north door included:
+
+| Doors reached from the north door | Rooms in the input | Rooms in the example |
+| --- | --- | --- |
+| 4 | 3 | 1 |
+| 3 | 9 | 0 |
+| 2 | 9 | 2 |
+| 1 | 15 | 1 |
+
+These were checked with a Python script, before any Lean code was written for them.
+
+## Representation and parser
+
+- **`Tile`** is `wall` (`#`) or `empty` (`.`), with `ofChar?`, `toChar`, `ToString`, and
+  `Tile.parse`, which fails with a message on an unknown character.
+- **`Room`** is `{ name : Char, recursive : Grid Char, mundane : Grid Tile }`. The two
+  fields are named after the statement's two modes.
+- **`Schematic`** is `{ rooms : Std.HashMap Char Room }`. A map, because building a room
+  needs to look up its children by name.
+
+The input is a sequence of rooms. Each one is a header `Room "T":`, a map of names and a map
+of tiles, separated by blank lines, so it is three groups of lines:
+
+- `groupsOf` splits the input at blank lines. Its code is the same as day 10's grouping,
+  which now exists in two places.
+- `parseHeader` matches the header as a list of characters,
+  `['R', 'o', 'o', 'm', ' ', '"', c, '"', ':']`, and returns `c`. This pattern match was
+  simpler than cutting the string with `startsWith`, `drop` and slices.
+- `parseSquare` reads a grid with `Grid.parse id`, rejects one that is not square, and
+  converts the cells with `mapM` in `Except`, as on days 9 and 10.
+- `Schematic.parse` reads the rooms three groups at a time. An error names the room it comes
+  from. It rejects a name defined twice, a name used but not defined, and a schematic
+  without room `T`.
+
+It does not check that all rooms have the same size, or that each mundane room has one
+opening per side. The statement does not promise the first. Both hold in the input, and the
+code relies on the first, as explained below.
+
+The guards check that the sample has 4 rooms, and that room `T`'s two maps print back as in
+the statement. They also check that a small valid schematic is accepted, and that six
+variants of it are rejected: no `T`, an undefined name, a map that is not square, an
+unknown tile, a malformed header, and a room defined twice.
+
+## Expanding the map is out of the question
+
+Both of us took it for granted that expanding the map and then searching it could not work,
+even for the example. The numbers:
+
+- **The example:** room `T`'s map has 5 names per side. Each expansion multiplies the side
+  by 5, and the mundane deployment multiplies it by 5 once more. After eight expansions the
+  map is 9,765,625 × 9,765,625 tiles, about 9.5 × 10¹³ cells. That is 12 TB at one bit per
+  cell, and more than a day for a single pass at a billion cells per second. The answer
+  itself, 19,472,200 steps, is a path of 2 × 10⁷ tiles.
+- **The input:** the side is multiplied by 19 instead of 5, so the map is 19¹⁰ ≈ 6.1 × 10¹²
+  tiles per side, and about 3.8 × 10²⁵ cells.
+
+So the answer had to come from the structure of the schematic.
+
+## The idea: a room is its doors and the distances between them
+
+The owner's observation was that each mundane room has one door per side. A path only
+crosses a room through its doors, so for the search a room can be summarised by its doors
+and the fewest steps between each pair of them. The tiles inside no longer matter.
+
+Two facts from the input shaped it:
+
+- **The doors face each other**, since they are all at the centre of their side.
+- **Not every pair of doors is connected.** The owner chose `Option Nat` for the distances:
+  `some d` if there is a path, `none` if not. Combining such distances needs an addition and
+  a minimum that handle `none`, as with `Option<u64>` in Rust.
+
+The owner's second step was the key one. A room in recursive mode, once expanded, has more
+doors on each side, but it can be described the same way: by its doors and the distances
+between them. Those distances can be computed from the descriptions of the rooms inside
+it. That turns the eight expansions into eight levels of descriptions, each built from the
+level below.
+
+### Four questions
+
+Four questions decided whether the idea would work:
+
+1. **How many doors per side?** A mundane room, level 0, has one door per side. In the
+   input, a room at level `k` is 19ᵏ mundane rooms per side, so it has 19ᵏ doors per side.
+   The workshop is level 9, with 19⁹ ≈ 3.2 × 10¹¹ doors per side, and the number of
+   distances is the square of the number of doors. (In the conversation this was first
+   given as 19⁸, one level short.) The owner proposed dropping the doors that reach no
+   other door of the block.
+
+   This is safe. A path that enters a block must leave it through another of its doors,
+   unless it ends there, and a path can only end at the workshop's border. So a door that
+   reaches no other door can never be on a shortest path through the block. Whether it was
+   enough was a question for the input.
+2. **How many descriptions?** Two copies of the same room expanded the same number of times
+   are identical, wherever they are in the map. The owner noted that the descriptions are
+   shared: at most 36 rooms × 9 levels, 324 descriptions, each built once.
+3. **How to combine.** Inside a block of 19 × 19 children, how do the distances between the
+   block's border doors follow from the children's descriptions?
+4. **Paths that leave a room.** A description holds distances measured inside its block.
+   Could a shortest path between two of its doors go out into the neighbouring blocks and
+   come back in? The owner was not sure.
+
+Questions 3 and 4 have the same answer. Inside a block, form a graph:
+
+- **The nodes** are the doors of all the children.
+- **The edges** are the distances in each child's description, plus one step between two
+  facing doors of neighbouring children.
+
+A shortest-path search over that graph, such as Dijkstra, finds paths that go in and out of
+the same child several times. So a path that leaves child `A` and comes back in is found
+when `A`'s parent is built, and `A`'s description never needs to know about it. Paths that
+leave the block itself are found one level up. At the top, the whole workshop, there is
+nothing outside. Adding the children's distances along a fixed route would miss those
+paths: the search must explore the whole graph.
+
+The owner then asked whether that meant running Dijkstra each time a path enters a block,
+instead of keeping a distance matrix. It does not. The descriptions are still distance
+matrices. Dijkstra is how each matrix is built, once per room and level, from each border
+door of the block. After that, a parent only reads its children's matrices, as edges of its
+own graph.
+
+### Measured first: the doors after one expansion
+
+Before writing the combination, the doors were counted after one expansion, with a Python
+script that built every room expanded once, tile by tile. In the input each such block is
+361 × 361 tiles, with 76 border doors. In the example it is 25 × 25, with 20.
+
+Doors that reach at least one other door of their block:
+
+| Doors kept | Mundane, input | Expanded once, input | Mundane, example | Expanded once, example |
+| --- | --- | --- | --- | --- |
+| 0 | 3 | 3 | 1 | 1 |
+| 2 | 18 | 18 | 0 | 1 |
+| 3 | 12 | 12 | 0 | 0 |
+| 4 | 3 | 3 | 3 | 2 |
+
+In the input, **every room keeps, after one expansion, doors on exactly the same sides as
+its mundane version**, and every door kept is at the centre of its side: position 180 of 0
+to 360, the door of the middle child. Room `T` keeps 2 of its 76 doors. In the example the
+doors kept are also at the centre, but only 3 of the 4 rooms keep the same sides. The
+script took 4.9 s for the 36 rooms of the input.
+
+So after one level a description needs at most 4 doors and their distances, not 76 doors.
+Deeper levels could not be measured this way: level 2 is 6,859 × 6,859 tiles per room. They
+were measured once the combination existed, below.
+
+## Descriptions in the code
+
+**Doors.** `Door` is `{ side : Side, offset : Nat }`: the side, and the position along it,
+counted from the top or from the left. A tile position would also identify a door, but the
+offset is what a parent needs: a child's door becomes the parent's door at offset
+`child position × child size + offset`. `Door.pos` gives the tile of a door, given the
+size of its block. An empty corner tile is on two sides, so it becomes two doors, 0 steps
+apart. That models it with no special case. It cannot happen in the input, where all doors
+are at the centre.
+
+**The description.** `Description` is `{ size, doors, dist }`, where `dist[i][j]` is the
+fewest steps from door `i` to door `j` inside the block, or `none`. `size` is kept because a
+parent needs it to place its children's doors.
+
+**Mundane rooms.** `Description.ofMundane`:
+
+- `roomDoors` lists the empty border tiles, side by side.
+- `stepsFrom` is a breadth-first search by layers from one tile, giving the steps to every
+  tile. It updates a plain `Array` rather than using `Grid.set`, which updates with
+  `{ g with cells := … }`, the pattern that CLAUDE.md warns copies the whole array.
+- One search from each door fills the full matrix.
+- `Description.prune` keeps the doors that reach at least one other door, and rebuilds the
+  matrix with only those. It is shared with the combination.
+
+The guards check two rooms of the example:
+
+- **Room `T`** has four doors, one in the middle of each side. Its matrix was counted by
+  hand on its 5 × 5 map before running the code, and the code agrees:
+
+  | | N | E | S | W |
+  | --- | --- | --- | --- | --- |
+  | **N** | 0 | 4 | 6 | 8 |
+  | **E** | 4 | 0 | 4 | 6 |
+  | **S** | 6 | 4 | 0 | 4 |
+  | **W** | 8 | 6 | 4 | 0 |
+
+- **Room `9`** has every door closed off from the others, so it keeps none.
+
+On the input, from a scratch copy: the doors kept per room match the Python measurement,
+every door is at offset 9, every matrix is symmetric, and the largest distance in a mundane
+room is 38 steps.
+
+## Combining the children
+
+`Description.combine names child` builds the description of a block whose children are the
+rooms named in `names`, each described by `child`.
+
+**The graph:**
+
+- **Numbering:** the doors of child `c` are the nodes `base[c]`, `base[c] + 1`, …, where
+  `base` is a running sum of the children's door counts.
+- **Inside a child:** an edge from door `i` to door `j` for every distance that is `some`.
+- **Between children:** for the neighbours to the east and to the south, each door on the
+  facing side is matched with the door at the same offset on the other side, with an edge of
+  one step in both directions. The offsets match because all children have the same size.
+- **The block's doors** are the doors of the border children on the outer sides, side by
+  side, with offset `position × size + offset`.
+
+**Dijkstra.** Here the edges have different lengths, so a search by layers no longer works.
+A bucket queue, as on day 10, would need an array as long as the distances, which reach
+10¹⁵ at the top. `shortestFrom` uses `MaxHeap` from `Util`, with an entry `QueueEntry` whose
+`Ord` is reversed, so the heap gives the fewest steps first. It skips stale entries, as on
+day 10. The heap is moved out of its variable before `pop?`, to avoid the copy that
+`heap.pop? | break` causes, measured on day 10 and recorded in CLAUDE.md.
+
+**An assumption.** All children must have the same size. The docstring says so, and the
+code does not check it. It holds in the input, where every room is 19 × 19, so every
+description at a given level has the same size.
+
+### Checking the combination
+
+- **Against the statement.** `sampleDeployed`, the statement's 25 × 25 map, is room `T`
+  with every room of its map deployed in mundane mode. A guard checks that the description
+  of `T` combined from the four mundane descriptions equals the description computed tile by
+  tile from that map: the same doors, and the same matrix.
+- **Against the input.** In a scratch project, for all 36 rooms, the combined level-1
+  description equals the one computed directly from the 361 × 361 deployed map. That took
+  2.2 s, almost all of it the direct searches.
+
+The scratch project could not import the repo's module at first: `lake` does not build a
+module whose guards fail, and the two answer guards still failed. The check used a copy of
+the file without them.
+
+### The doors at every level
+
+With the combination in place, the doors were counted at every level:
+
+| Level | Input: rooms with 0 / 2 / 3 / 4 doors | Example: rooms with 0 / 2 / 3 / 4 doors |
+| --- | --- | --- |
+| 0 (mundane) | 3 / 18 / 12 / 3 | 1 / 0 / 0 / 3 |
+| 1 to 9 | 3 / 18 / 12 / 3 | 1 / 1 / 0 / 2 |
+
+**The number of doors never grows.** At every level, each room keeps at most 4 doors. In
+the input the distribution is the same at every level. In the example it changes once, from
+level 0 to level 1, and then stays. So question 1 was settled for the input: pruning keeps
+every description at 4 doors or fewer.
+
+The largest graph Dijkstra explores has 629 nodes in the input, out of a possible 361 × 4 =
+1,444, and 76 in the example. Each level of descriptions for all 36 rooms takes about 12 ms.
+
+## The answer: `fewestSteps`
+
+`Schematic.descriptions k` gives the description of every room at level `k`. Level 0 is the
+mundane rooms. Level `k + 1` combines each room's map of names with its children at level
+`k`. It is a recursion on `k`, and each level is computed once from the level below.
+
+`fewestSteps schematic expansions`:
+
+- **The workshop** is room `T` at level `expansions + 1`. With no expansion, `T`'s map
+  deployed once is level 1, the statement's 25 × 25 map. So the function takes the levels up
+  to `expansions` and combines `T`'s map on top.
+- **The crossing** is the smallest distance from a door on the west side to a door on the
+  east side. Those doors are exactly the empty tiles of the leftmost and rightmost columns.
+  A door pruned because it reaches no other door cannot be on a crossing, so pruning loses
+  no answer.
+- It panics if there is no `T`, which the parser already rules out, or if no path crosses
+  the workshop.
+
+The guards check both answers of the statement: 40 with no expansion, and 19,472,200 after
+eight. The whole file compiles in 1.3 s.
+
+### The crossing at each level
+
+| Expansions | Example | Ratio | Input | Ratio |
+| --- | --- | --- | --- | --- |
+| 0 | 40 | | 1,228 | |
+| 1 | 222 | 5.55 | 36,570 | 29.78 |
+| 2 | 1,168 | 5.26 | 1,112,302 | 30.42 |
+| 3 | 6,006 | 5.14 | 33,901,004 | 30.48 |
+| 4 | 30,520 | 5.08 | 1,031,969,084 | 30.44 |
+| 5 | 154,062 | 5.05 | 31,411,337,164 | 30.44 |
+| 6 | 774,688 | 5.03 | 956,086,929,780 | 30.44 |
+| 7 | 3,886,566 | 5.02 | 29,100,827,052,060 | 30.44 |
+| 8 | 19,472,200 | 5.01 | 885,753,094,264,864 | 30.44 |
+
+Each expansion multiplies the width of the map by 5 in the example, and by 19 in the input.
+In the example the crossing grows by a factor that tends to 5, so the path stays about twice
+the width of the map. In the input it grows by about 30.44 per expansion, faster than the
+width: the final path is about 145 times the width of the map. The paths wind more at every
+level. The ratio settles after three expansions.
+
+The answer, 885,753,094,264,864, does not overflow: `Nat` is arbitrary-precision, and it
+still fits in a machine word, so it stays fast. Compiled, `fewestSteps` takes 99 ms, and the
+whole program 0.11 s of CPU time. The site accepted the answer.
+
+## Part 2
+
+Day 12 is the last puzzle, and its "Part Two" is the end of the story, with no question.
+`part2` returns the string `"no part 2 on the last day"` instead of `0`, which would have
+looked like an answer. `Solution.of` accepts any type with `ToString`, so nothing else
+changed. `Tests.lean` checks only part 1.
+
+## Checks
+
+- **The parser:** guards on the sample's rooms and maps, and on six malformed schematics.
+- **Mundane descriptions:** room `T`'s matrix counted by hand, and room `9` with no doors.
+  On the input, the doors kept agree with the Python script.
+- **The combination:** on the sample, a guard against the statement's 25 × 25 map. On the
+  input, all 36 rooms at level 1 against the deployed 361 × 361 maps.
+- **The answer:** guards with 40 and 19,472,200, and a `check` in `Tests.lean` with the
+  accepted answer.
+
+## Not tried
+
+- **Checking the combination at level 2 or deeper** against something independent. Only
+  level 1 was compared with a direct search. Deeper levels rest on the same code being
+  applied again.
+- **Floyd–Warshall instead of Dijkstra.** With 629 nodes it would cost about 2.5 × 10⁸
+  steps per block, against a few Dijkstra runs from at most 76 border doors. Not measured.
+- **Reusing the levels between calls.** Each call of `fewestSteps` recomputes every level
+  from 0. The guards call it twice, and the program once, so it did not matter.
+- **Checking in the code that all children have the same size**, and that the doors of the
+  input are at the centre. Both hold, and only the first is relied on.
+- **Moving `groupsOf` to `Util`.** Days 10 and 12 have the same grouping code.
+
+## What carries over
+
+- **When a structure repeats itself, describe each piece by its interface.** A room is its
+  doors and the distances between them. Its inside never matters again.
+- **Shared descriptions make depth cheap.** Eight levels of expansion cost eight levels of
+  36 descriptions, not 19¹⁶ rooms.
+- **A summary built from children must be computed by a search, not by adding along a
+  route.** Paths can go in and out of the same child, and the search over the children's
+  doors finds them. Then each level only needs distances inside its own block.
+- **Prune what cannot matter, then measure whether it was enough.** Dropping doors that
+  reach no other door was safe by an argument, but only the input showed that it kept every
+  description at 4 doors or fewer.
+- **Check a combined summary against a direct computation where one is still possible.**
+  Level 1 could still be deployed tile by tile, both on the example and on the input, and it
+  agreed exactly.
+- **Distances of different lengths need Dijkstra, and a bucket queue only works when they
+  stay small.** Here the distances reached 10¹⁵, so the queue was `MaxHeap` with a reversed
+  order, avoiding the copy on `pop?` found on day 10.
