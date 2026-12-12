@@ -18,6 +18,10 @@ of experience with AoC in Java, Scala, Python and Rust.
   solution only when they ask for it.
 - Part 2 of a puzzle is only visible when logged in. Fetch the page with `curl` and the
   `AOC_COOKIE` from `.env`, sent only to adventofcode.com, without printing the cookie.
+- Copy the statement's examples from its `<pre><code>` blocks with a script, not by hand,
+  and strip the tags inside them: the page marks parts of an example with `<em>`. On day 10
+  a check on an example copied with those tags gave a wrong result. On day 12 the examples
+  went into the guards straight from the blocks.
 - When they are planning or asking questions, answer and experiment in a scratch directory.
   Change the repo only when they ask for it, and commit only when they ask for it.
 - Verify claims about Lean on the pinned toolchain before stating them. The API changes
@@ -30,6 +34,11 @@ of experience with AoC in Java, Scala, Python and Rust.
   may be computed only once, and a value already computed earlier in `main` may be
   reused. On day 8, 1000 calls of `part2` took 2 µs. Time such a call in its own
   `lean_exe`, before anything else computes it.
+- Run the scratch executable only if its build succeeded, with `lake build x && ./x`. On day
+  10 a build failed and the runs used the previous binary, which gave wrong timings.
+- `lake` does not build a module whose `#guard`s fail, so a scratch project cannot import a
+  day whose answer guards still fail. On day 12 the scratch project used a copy of the file
+  without those guards.
 - To find where compiled code spends its time, run `sample <pid> <seconds> -file <out>`
   while it runs, and read the "Sort by top of stack" summary. To see what a function
   allocates, put `set_option trace.compiler.ir.result true in` before it and look for
@@ -73,6 +82,11 @@ of experience with AoC in Java, Scala, Python and Rust.
   search was replaced with a formula, no proof had to change.
 - `Grid.parse` takes a total `Char → α`. To reject unknown characters, parse with
   `Grid.parse id` and convert the cells with `mapM` in `Except`, as in day 9.
+- For a line with a fixed format, match it directly: its list of words, as in day 11's
+  `Modifier.parse`, or its list of characters, as in day 12's `parseHeader`
+  (`['R', 'o', 'o', 'm', ' ', '"', c, '"', ':']`). It is simpler than cutting the string.
+- A day with no part 2, such as the last one, returns a `String` from `part2` that says so,
+  not `0`, which looks like an answer. `Solution.of` accepts any type with `ToString`.
 - For backtracking over a large structure, thread it through `StateM` and undo each change
   by hand when a branch fails, as `walk` did on day 9 (commit `65c2aa2`, before the search
   was replaced by deduction). Keeping the old state to restore it
@@ -130,6 +144,12 @@ of experience with AoC in Java, Scala, Python and Rust.
   exist in core. `Array.getD` takes a default of the element type, `Option.getD` one of the
   type inside the `Option`.
 - Tuples have no `Ord` instance: use a structure with `deriving Ord`.
+- `xs[i]!` and `m.get! k` need `Inhabited` for the element type, and fail with "failed to
+  synthesize Inhabited". Derive it on structures that are read with `!`, as day 12 does
+  for `Door` and `Description`.
+- In `#guard`, `a.bind f |>.map g == b` does not parse as intended: on day 12 it gave a
+  type mismatch and "unexpected token '=='". Use parentheses: `(a.bind f).map g == b`.
+- A structure or class cannot have a field named `mk`: it is the name of the constructor.
 - A definition must come before its uses in the file. There are no forward declarations.
 - `Lean.RBMap` is deprecated: use `Std.TreeMap`. `HashMap.empty` does not exist: use `{}` or
   `emptyWithCapacity`.
@@ -175,11 +195,13 @@ of experience with AoC in Java, Scala, Python and Rust.
   ParseIt, use commit `fd28b1c6cc58b241ac0663bdebffe51cb37bbb52`, and check that the manifest
   pins `UnicodeBasic` to `6e48acac…`.
 - The 2025 ports have only been tested with the statement examples, not the real inputs.
-- A 2026 schedule was not confirmed. Since 2025 the format has been 12 puzzles.
+- 2026 had 12 puzzles, as in 2025. Day 12 was the last one, and had no part 2.
 - `MaxHeap` exists in `Aoc2026/Util/MaxHeap.lean`, but there is no min-heap and no BFS helper
   yet. The owner wants to write those themselves. `MaxHeap` works as a min-heap with a
   hand-written `Ord` that compares the priority in reverse. That was measured on day 10 in
-  a scratch directory, not used in the repo.
+  a scratch directory, and day 12's Dijkstra uses it that way (`QueueEntry`).
+- Days 10 and 12 have the same code to split the input at blank lines (`groupsOf` on day 12).
+  It is not in `Util` yet.
 - `MaxHeapVerified.lean` proves the heap correct for `Nat`, and `MaxHeapVerifiedOrd.lean` for
   any `[Std.TransOrd α] [Inhabited α]`. A structure with `deriving Ord` does not get
   `Std.TransOrd`, so the generic proofs do not apply to it without proving that instance.
