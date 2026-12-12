@@ -24,6 +24,8 @@ of experience with AoC in Java, Scala, Python and Rust.
   went into the guards straight from the blocks.
 - When they are planning or asking questions, answer and experiment in a scratch directory.
   Change the repo only when they ask for it, and commit only when they ask for it.
+- Write a commit message from `git diff --cached`, not from memory of the session. On day 12
+  a message described a docstring change that an earlier commit had already included.
 - Verify claims about Lean on the pinned toolchain before stating them. The API changes
   quickly, and memory of older versions is often wrong.
 - Separate what was tested from what was not.
@@ -94,6 +96,17 @@ of experience with AoC in Java, Scala, Python and Rust.
 - When a signature uses `Nat` for different things, name the kind that is not a count or a
   size with an `abbrev`, as day 12's `Node`. It costs nothing at runtime. The pitfall about
   dot notation through an `abbrev` only matters if methods are called on it.
+- Name things after the statement, not after a picture of the method. On day 12, `top` and
+  `below` assumed levels stacked from the mundane rooms up, and "below" could also mean the
+  room to the south. They became `workshop`, the statement's word, and `childLevel`, which
+  says what the value is used for.
+- When a key or index is guaranteed to exist, by the parser or by how the structure is
+  built, read it with `!` and write the reason in the docstring. A default with `getD` is
+  never used and reads as if it meant something. On a broken invariant `!` prints a panic and
+  then goes on with the default, so it gives the same result, but loudly. Day 10's
+  `best[robots]!` and day 12's `childLevel[·]!` do this.
+- Compute a value in the branch that uses it, not before a `match` where other branches
+  ignore it. On day 12, `childLevel` moved into the `some` branch of `fewestSteps`.
 - For backtracking over a large structure, thread it through `StateM` and undo each change
   by hand when a branch fails, as `walk` did on day 9 (commit `65c2aa2`, before the search
   was replaced by deduction). Keeping the old state to restore it
