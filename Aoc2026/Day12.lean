@@ -330,14 +330,18 @@ def Description.combine (names : Grid Char) (child : Char → Description) : Des
 /-- The description of every room at level `k`. Level 0 is the room deployed in mundane
 mode. Level `k + 1` is the room's recursive map with every child at level `k`, so it is the
 room after `k` recursive expansions, with every room then deployed in mundane mode. Each
-level is built once from the one below. -/
+level is built once from the one below.
+
+Every level has an entry for every room, and the parser rejects a name that is used but not
+defined, so a child is always found: `childLevel[·]!` states that, and would print a panic
+if it were ever broken. -/
 def Schematic.descriptions (s : Schematic) : Nat → Std.HashMap Char Description
   | 0 => s.rooms.fold (init := {}) fun m name room =>
     m.insert name (Description.ofMundane room.mundane)
   | k + 1 =>
-    let below := s.descriptions k
+    let childLevel := s.descriptions k
     s.rooms.fold (init := {}) fun m name room =>
-      m.insert name (Description.combine room.recursive (below.getD · default))
+      m.insert name (Description.combine room.recursive (childLevel[·]!))
 
 /-- The fewest steps from the leftmost column to the rightmost one, after `expansions`
 recursive expansions of room `T` and the deployment of every room in mundane mode.
@@ -347,13 +351,15 @@ tiles of the leftmost column, and those on the east side the empty tiles of the 
 column, so the answer is the smallest distance from one to the other. A door that reaches no
 other door was pruned, but it could not be on a crossing anyway. -/
 def fewestSteps (schematic : Schematic) (expansions : Nat) : Nat :=
-  let below := schematic.descriptions expansions
   match schematic.rooms.get? 'T' with
   | none => panic! "there is no room T"
   | some t =>
-    let top := Description.combine t.recursive (below.getD · default)
-    let sideOf (side : Side) := (Array.range top.doors.size).filter (top.doors[·]!.side == side)
-    let crossings := (sideOf .west).flatMap fun i => (sideOf .east).filterMap fun j => top.dist[i]![j]!
+    let childLevel := schematic.descriptions expansions
+    let workshop := Description.combine t.recursive (childLevel[·]!)
+    let sideOf (side : Side) :=
+      (Array.range workshop.doors.size).filter (workshop.doors[·]!.side == side)
+    let crossings := (sideOf .west).flatMap fun i =>
+      (sideOf .east).filterMap fun j => workshop.dist[i]![j]!
     match crossings.min? with
     | some steps => steps
     | none => panic! "no path crosses the workshop"

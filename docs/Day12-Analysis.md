@@ -428,6 +428,70 @@ mundane rooms. Level `k + 1` combines each room's map of names with its children
 The guards check both answers of the statement: 40 with no expansion, and 19,472,200 after
 eight. The whole file compiles in 1.3 s.
 
+### Each description is built once
+
+The owner asked whether the information for a block is cached. For example, if room `T`
+has several rooms `2` that must be expanded seven levels down, is each of them recomputed?
+
+No. The cache is the level itself:
+
+- `Schematic.descriptions k` returns a `Std.HashMap Char Description` with one entry per
+  room type, 36 in the input.
+- Level `k + 1` is built from level `k` alone. `childLevel`, the map of level `k`, is
+  computed once, and then each of the 36 rooms is combined with it. (The variable was
+  first called `below`. It was renamed because "below" could also mean the room to the
+  south.)
+- The `child` function that `combine` receives is `childLevel[·]!`, a lookup in that map. If `T`'s map has twenty `2`s, the twenty lookups return the same description of
+  `2` at that level. `Block.of` builds an array of 361 references to shared descriptions,
+  not 361 copies.
+- The recursion goes from `descriptions 9` down to `descriptions 0`, calling each level once,
+  so it is linear in the number of levels. It is not a tree of calls, as a naive Fibonacci
+  would be.
+
+So the whole workshop costs 36 × 10 = 360 calls of `combine` or `ofMundane`, whatever the
+number of copies of each room.
+
+**What does repeat** is inside each `combine`: every copy of a child is a separate set of
+nodes in the graph, because each copy sits at a different position and connects to
+different neighbours. That is necessary. But it means reading each copy's matrix, not
+recomputing it, and the graph never has more than 629 nodes.
+
+**The timings agree.** Each level takes about 12 ms for all 36 rooms, and that does not
+grow with depth. If every copy were recomputed, level 9 would mean about 361⁸ ≈ 3 × 10²⁰
+calls of `combine`.
+
+Two smaller points:
+
+- **Every room is built at every level,** even one that `T` never uses. In the input this
+  costs nothing extra: all 36 rooms are reachable from `T`, as a Python script checked.
+- **Nothing is kept between calls of `fewestSteps`.** Each call rebuilds every level from 0,
+  as "Not tried" notes. The program calls it once.
+
+### Reading a child, and where `childLevel` is computed
+
+The lookups of a child were first written `childLevel.getD · default`, in
+`Schematic.descriptions` and in `fewestSteps`. The owner asked whether the `default` was
+needed, since the key is always there. It is never used, for two reasons:
+
+- the parser rejects a name used in a map of names but not defined;
+- every level has an entry for all 36 rooms.
+
+So both lookups are now `childLevel[·]!`, which states the invariant, as `best[robots]!`
+does on day 10. It costs the same lookup. If the invariant were broken, `!` would print a
+panic and then go on with the default description, as CLAUDE.md warns: the same result as
+`getD`, but loud instead of silent. `Description` already derived `Inhabited`, which `!`
+needs. The docstring of `descriptions` now gives the reason the key is always found.
+
+The owner also noticed that `fewestSteps` computed `childLevel` before the `match` on room
+`T`, although only the `some` branch uses it. It was moved into that branch, just before
+its use. This changes nothing at runtime, since the parser guarantees that `T` exists and the
+`none` branch never runs. Whether the compiler would have moved the `let` on its own was not
+checked in the IR. The change is about the code saying what it means.
+
+After both changes all guards pass, `lake test` passes, the program gives the same answer,
+part 1 still takes 99–100 ms, and on the input the level-1 descriptions still equal the
+directly deployed maps.
+
 ### The crossing at each level
 
 | Expansions | Example | Ratio | Input | Ratio |
