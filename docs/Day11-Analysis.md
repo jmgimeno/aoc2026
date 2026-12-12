@@ -215,6 +215,139 @@ input, the set stayed one interval from line 174 up to line 63, as the next sect
 So at every conditional line in that stretch, the two pieces touched or overlapped, or one
 of them was empty. Otherwise the count would have grown.
 
+### A trace on the sample
+
+This trace shows `run2` on the statement's sample program, from the initial interval
+`[2026, 2027)` up to line 1. It was printed by a script in a scratch directory that calls
+the repo's `Instruction.unapply` and `merge` on each interval, so it shows the code's own
+steps. For each line, every interval of values after the line is followed by the pieces it
+gives before the line, and then by the result of `merge`.
+
+```text
+start: [2026, 2027)
+
+line 12: acc = acc + -359
+  [2026, 2027) -> [2385, 2386)
+  merged (1 piece -> 1): [2385, 2386)
+
+line 11: acc = 4769 - acc if acc < 2385
+  [2385, 2386) -> [2384, 2385), [2385, 2386)
+  merged (2 pieces -> 1): [2384, 2386)
+
+line 10: acc = acc + -1 if acc < 2384
+  [2384, 2386) -> [2384, 2386)
+  merged (1 piece -> 1): [2384, 2386)
+
+line 9: acc = 4765 - acc if acc < 2382
+  [2384, 2386) -> [2380, 2382), [2384, 2386)
+  merged (2 pieces -> 2): [2380, 2382), [2384, 2386)
+
+line 8: acc = acc + 1 if acc > 2380
+  [2380, 2382) -> [2380, 2381)
+  [2384, 2386) -> [2383, 2385)
+  merged (2 pieces -> 2): [2380, 2381), [2383, 2385)
+
+line 7: acc = 4773 - acc if acc > 2385
+  [2380, 2381) -> [2393, 2394), [2380, 2381)
+  [2383, 2385) -> [2389, 2391), [2383, 2385)
+  merged (4 pieces -> 4): [2380, 2381), [2383, 2385), [2389, 2391), [2393, 2394)
+
+line 6: acc = 3937 - acc
+  [2380, 2381) -> [1557, 1558)
+  [2383, 2385) -> [1553, 1555)
+  [2389, 2391) -> [1547, 1549)
+  [2393, 2394) -> [1544, 1545)
+  merged (4 pieces -> 4): [1544, 1545), [1547, 1549), [1553, 1555), [1557, 1558)
+
+line 5: acc = acc + -8 if acc > 1554
+  [1544, 1545) -> [1544, 1545)
+  [1547, 1549) -> [1555, 1557), [1547, 1549)
+  [1553, 1555) -> [1561, 1563), [1553, 1555)
+  [1557, 1558) -> [1565, 1566)
+  merged (6 pieces -> 5): [1544, 1545), [1547, 1549), [1553, 1557), [1561, 1563),
+    [1565, 1566)
+
+line 4: acc = acc + 513
+  [1544, 1545) -> [1031, 1032)
+  [1547, 1549) -> [1034, 1036)
+  [1553, 1557) -> [1040, 1044)
+  [1561, 1563) -> [1048, 1050)
+  [1565, 1566) -> [1052, 1053)
+  merged (5 pieces -> 5): [1031, 1032), [1034, 1036), [1040, 1044), [1048, 1050),
+    [1052, 1053)
+
+line 3: acc = 2109 - acc if acc > 1055
+  [1031, 1032) -> [1078, 1079), [1031, 1032)
+  [1034, 1036) -> [1074, 1076), [1034, 1036)
+  [1040, 1044) -> [1066, 1070), [1040, 1044)
+  [1048, 1050) -> [1060, 1062), [1048, 1050)
+  [1052, 1053) -> [1057, 1058), [1052, 1053)
+  merged (10 pieces -> 10): [1031, 1032), [1034, 1036), [1040, 1044), [1048, 1050),
+    [1052, 1053), [1057, 1058), [1060, 1062), [1066, 1070), [1074, 1076), [1078, 1079)
+
+line 2: acc = 1538 - acc
+  [1031, 1032) -> [507, 508)
+  [1034, 1036) -> [503, 505)
+  [1040, 1044) -> [495, 499)
+  [1048, 1050) -> [489, 491)
+  [1052, 1053) -> [486, 487)
+  [1057, 1058) -> [481, 482)
+  [1060, 1062) -> [477, 479)
+  [1066, 1070) -> [469, 473)
+  [1074, 1076) -> [463, 465)
+  [1078, 1079) -> [460, 461)
+  merged (10 pieces -> 10): [460, 461), [463, 465), [469, 473), [477, 479), [481, 482),
+    [486, 487), [489, 491), [495, 499), [503, 505), [507, 508)
+
+line 1: acc = acc + 48 if acc < 460
+  [460, 461) -> [412, 413), [460, 461)
+  [463, 465) -> [415, 417), [463, 465)
+  [469, 473) -> [421, 425), [469, 473)
+  [477, 479) -> [429, 431), [477, 479)
+  [481, 482) -> [433, 434), [481, 482)
+  [486, 487) -> [438, 439), [486, 487)
+  [489, 491) -> [441, 443), [489, 491)
+  [495, 499) -> [447, 451), [495, 499)
+  [503, 505) -> [455, 457), [503, 505)
+  [507, 508) -> [459, 460), [507, 508)
+  merged (20 pieces -> 19): [412, 413), [415, 417), [421, 425), [429, 431), [433, 434),
+    [438, 439), [441, 443), [447, 451), [455, 457), [459, 461), [463, 465), [469, 473),
+    [477, 479), [481, 482), [486, 487), [489, 491), [495, 499), [503, 505), [507, 508)
+```
+
+The 19 final intervals hold 40 values, the 40 location IDs of the statement. Some lines
+show each case of `Instruction.unapply` and `merge`:
+
+- **Line 12, no condition:** one piece, shifted by `+359`.
+- **Line 11, two pieces that touch:** `before` is the reflection `[2384, 2385)`, where
+  `acc < 2385` holds, so the "ran" branch keeps it. The "skipped" branch keeps `iv` itself,
+  `[2385, 2386)`, where the condition fails. The two pieces touch, and `merge` joins them
+  into `[2384, 2386)`. This is how pieces longer than one value appear.
+- **Line 10, an empty "ran" branch:** `before` is `[2385, 2387)`, and no value there is
+  below 2384, so `keep` gives `none`. Every value of `iv` fails the condition, so `drop`
+  keeps all of it.
+- **Line 9, the first gap:** the "ran" branch gives `[2380, 2382)` and the "skipped" branch
+  `[2384, 2386)`. Neither touches the other, so `merge` keeps both. 2382 and 2383 have no
+  predecessor.
+- **Line 8, a value lost:** from `[2380, 2382)`, `before` is `[2379, 2381)`, with no value
+  above 2380, so the "ran" branch is empty. The "skipped" branch keeps only the part of
+  `iv` where `acc > 2380` fails, `[2380, 2381)`. The value 2381 has no predecessor: from
+  2381 the instruction would have run and given 2382.
+- **Line 7, two pieces that do not touch:** each interval gives a reflected piece far away
+  and keeps itself, so 2 intervals become 4.
+- **Line 6, a reflection with no condition:** each interval is reflected, and the order of
+  the intervals is reversed. `merge` sorts them again.
+- **Line 5, a join between different intervals:** the "ran" piece of `[1547, 1549)` is
+  `[1555, 1557)`, which touches the "skipped" piece of `[1553, 1555)`. `merge` joins them
+  into `[1553, 1557)`, so 6 pieces give 5 intervals. The first and last intervals each give
+  only one piece, since all their values are on one side of 1554.
+- **Line 1, a join at the threshold:** the "ran" piece `[459, 460)`, from `[507, 508)`,
+  touches the "skipped" piece `[460, 461)`, so 20 pieces give 19 intervals.
+
+On the sample the intervals multiply quickly, because the conditions in lines 7, 3 and 1
+send the "ran" pieces far from the "skipped" ones. The real input stayed a single interval
+up to line 63, as the next section shows.
+
 ### What the intervals did on the input
 
 The full backward run, with the count of intervals:
