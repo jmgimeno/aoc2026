@@ -26,6 +26,13 @@ of experience with AoC in Java, Scala, Python and Rust.
   Change the repo only when they ask for it, and commit only when they ask for it.
 - Write a commit message from `git diff --cached`, not from memory of the session. On day 12
   a message described a docstring change that an earlier commit had already included.
+- A note that a file "changed on disk" only means it changed since the last read, often by
+  an earlier scripted edit. Check `git diff` before saying the owner changed it. On day 12
+  such changes were twice attributed to the owner, and the diff showed none.
+- After replacing text in Markdown with a script, check the line lengths of the paragraphs
+  it touched: a replacement can swallow a line break or make a line longer. On day 12 two
+  paragraphs of the analysis had lines of 170 and 102 characters. Count characters with
+  Python, not with `awk`, which on macOS counts bytes and makes `×` or `·` look longer.
 - Verify claims about Lean on the pinned toolchain before stating them. The API changes
   quickly, and memory of older versions is often wrong.
 - Separate what was tested from what was not.
