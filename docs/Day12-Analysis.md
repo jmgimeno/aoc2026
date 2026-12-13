@@ -244,9 +244,9 @@ description at a given level has the same size.
 ### The graph as numbers
 
 `shortestFrom` knows nothing about rooms or doors. It works on a graph whose nodes are plain
-numbers, and the `Block` functions are what translate doors into numbers and back. Its signature first
-used `Nat` for three different things. The owner asked what each one was, and the code now
-names the node numbers with an `abbrev`:
+numbers, and the `Block` functions are what translate doors into numbers and back. Its
+signature first used `Nat` for three different things. The owner asked what each one was,
+and the code now names the node numbers with an `abbrev`:
 
 ```lean
 abbrev Node := Nat
@@ -407,6 +407,75 @@ every description at 4 doors or fewer.
 The largest graph Dijkstra explores has 629 nodes in the input, out of a possible 361 × 4 =
 1,444, and 76 in the example. Each level of descriptions for all 36 rooms takes about 12 ms.
 
+### How many searches, and why four per block
+
+The owner summarised the cost as: the shortest paths are computed for 8 levels times the
+number of room types, each from every start to every end, and at the last level only from
+one side to the other. Counting the searches on the input, with the repo's code in a scratch
+project, made it precise:
+
+| Level | What runs | Searches |
+| --- | --- | --- |
+| 0, mundane | 36 rooms, one search from each open border tile | 144 breadth-first |
+| 1 to 8 | 36 combinations per level, one per room type | 144 Dijkstra per level, 1,152 in all |
+| 9, the workshop | 1 combination, room `T` only | 4 Dijkstra |
+
+That is 144 breadth-first searches and 1,156 Dijkstra searches in all. Three details differ
+from the summary:
+
+- **Level 0 uses breadth-first search, not Dijkstra.** In a mundane room every step costs
+  1.
+- **There are ten levels, and the last one is different.** `fewestSteps s 8` builds levels 0
+  to 8 for all 36 rooms, and then combines only `T`, which is level 9.
+- **Even at the last level, every border door is a start.** `combine` does not know that it
+  is building the workshop: it fills the whole matrix, and `fewestSteps` then reads only the
+  entries from west to east. Of the 4 searches at level 9, 1 starts on the west side.
+  Skipping the other 3 would save 3 searches of 1,156.
+
+The starts are the block's border doors before pruning, since pruning needs the searches'
+results. Each search finds the distance to every node of the graph, up to 629, but only the
+entries at the border doors are kept, to fill one row of the matrix.
+
+**Why 144 per level.** It is 36 rooms × 4 searches, and every block of the input has exactly
+4 border doors before pruning:
+
+- At level 0, every mundane room has exactly one open tile per side.
+- At levels 1 to 9, measured on every block: **each side has exactly one border door, and it
+  comes from the middle child**, at position 9 of 0 to 18 along the side. On the top row of
+  each block, only that middle child keeps a north door at all.
+
+**Why one, and not 19.** The owner asked why, if each mundane room has one door per side and
+a side of a block holds 19 of them, a block does not have 19 doors per side. Tile by tile,
+it does: in a room expanded once, 361 × 361 tiles, there are 19 open tiles on each edge.
+That is the 76 border doors the Python script counted in "Measured first". But a block's
+graph is built from the descriptions of its children after pruning, and in 18 of those 19
+children the door facing out was already dropped:
+
+- At level 0, a door survives pruning only if it connects, inside its room, to another door
+  of the room. In 15 of the 36 rooms the north door does not: its open tile leads into a
+  dead-end pocket.
+- The input places such rooms along the borders of every map of names. In room `T`'s top
+  row, only the child at position 9 keeps a north door. The other 18 do not, the two `T`s in
+  that row included:
+
+  ```text
+  T's top row:         2 T q H T c T r G S r G c G 2 H 2 m H
+  keeps a north door:  . . . . . . . . . y . . . . . . . . .
+  ```
+
+- A Python script checked every room and every side: **in all 36 maps of names, along all 4
+  sides, only the middle child keeps the door facing out.**
+- At higher levels the same reasoning repeats. The children at level `k` already have at
+  most one door per side, at the centre, and the maps are the same at every level, so each
+  block at level `k + 1` again gets one border door per side, from its middle child.
+
+So the input is built so that every block, at every level, looks from outside like a
+mundane room: one usable door per side, at the centre. Pruning is what turns 19 open tiles
+into 1 door, and it is safe for the reason given earlier: a path that enters a child through
+a dead-end door could only leave through the same door, so it is never part of a shortest
+path. The code does not assume any of this. With more doors per side it would still work,
+only more slowly. The example's higher levels were not checked this way.
+
 ## The answer: `fewestSteps`
 
 `Schematic.descriptions k` gives the description of every room at level `k`. Level 0 is the
@@ -441,9 +510,10 @@ No. The cache is the level itself:
   computed once, and then each of the 36 rooms is combined with it. (The variable was
   first called `below`. It was renamed because "below" could also mean the room to the
   south.)
-- The `child` function that `combine` receives is `childLevel[·]!`, a lookup in that map. If `T`'s map has twenty `2`s, the twenty lookups return the same description of
-  `2` at that level. `Block.of` builds an array of 361 references to shared descriptions,
-  not 361 copies.
+- The `child` function that `combine` receives is `childLevel[·]!`, a lookup in that map.
+  If `T`'s map has twenty `2`s, the twenty lookups return the same description of `2` at
+  that level. `Block.of` builds an array of 361 references to shared descriptions, not 361
+  copies.
 - The recursion goes from `descriptions 9` down to `descriptions 0`, calling each level once,
   so it is linear in the number of levels. It is not a tree of calls, as a naive Fibonacci
   would be.
