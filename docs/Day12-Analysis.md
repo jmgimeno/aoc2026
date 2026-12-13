@@ -474,7 +474,70 @@ mundane room: one usable door per side, at the centre. Pruning is what turns 19 
 into 1 door, and it is safe for the reason given earlier: a path that enters a child through
 a dead-end door could only leave through the same door, so it is never part of a shortest
 path. The code does not assume any of this. With more doors per side it would still work,
-only more slowly. The example's higher levels were not checked this way.
+only more slowly. The next section checks the example in the same way.
+
+### The same counts on the example
+
+The same programs, run on the statement's example, show that it is built differently. Its
+pruning happens one level later, and it costs more searches per block.
+
+**Doors per side.** At level 0 the four mundane rooms have exactly one open tile per side,
+at offset 2, the centre. Pruning keeps the four doors of `T`, `t` and `2`, and drops all the
+doors of `9`: none of them reaches another door inside the room. So in the example, unlike
+the input, the children along a border keep the door facing out. Before pruning, a block's
+side has one door for each child along it that is not a `9`:
+
+| Room | North | East | South | West |
+| --- | --- | --- | --- | --- |
+| `2` | 1, 2 | 1, 2, 3 | 0, 2, 3 | 1, 2, 4 |
+| `t` | 0, 2, 3 | 1, 2, 3 | 1, 2, 3 | 0, 2, 3 |
+| `T` | 1, 2, 3 | 1, 2, 4 | 2, 4 | 1, 2, 3 |
+| `9` | 1, 2, 3 | 1, 2, 4 | 1, 2, 4 | 1, 2, 3 |
+
+The numbers are the positions of the children along the side, 0 to 4, and every door is at
+offset 2 inside its child. The table is the same at levels 1 to 9. The doors that are not
+from child 2 lead into dead ends inside the block, and pruning the block drops them. After
+pruning, only doors of the middle child are left, at the centre of the side:
+
+- `2` and `t` keep their four doors.
+- `T` keeps only east and west. Its north and south doors survive at level 0, but not from
+  level 1 on.
+- `9` keeps none, at every level.
+
+So the end result is the same as in the input: at most one door per side, at the centre.
+What differs is where the extra doors go. In the input, the children drop them when they
+are pruned at level 0. In the example, they survive in the children and are dropped when
+the block is pruned.
+
+**Searches.** A block runs one search per border door before pruning, so the example pays
+for the doors it drops later:
+
+| Level | What runs | Searches |
+| --- | --- | --- |
+| 0, mundane | 4 rooms, one search from each open border tile | 16 breadth-first |
+| 1 to 8 | 4 combinations per level: 11 for `2`, 12 for `t`, 11 for `T`, 12 for `9` | 46 Dijkstra per level, 368 in all |
+| 9, the workshop | 1 combination, room `T` only | 11 Dijkstra, 3 of them from the west side |
+
+That is 16 breadth-first searches and 379 Dijkstra searches for `fewestSteps sample 8`, the
+second guard. The first guard, with no expansion, runs the 16 breadth-first searches and the
+11 Dijkstra searches of `T` at level 1.
+
+Compared with the input:
+
+- **More searches per block, on smaller graphs.** The example runs 11 or 12 searches per
+  block where the input runs 4, although its blocks have 25 children and the input's have
+  361. Its graphs have 62 to 76 nodes and 90 to 128 edges. The input's go up to 629 nodes.
+- **`T`'s graph shrinks after level 1.** It has 68 nodes and 128 edges at level 1, the graph
+  of "The graph as numbers", and 62 nodes and 90 edges from level 2 on. Each of the three
+  `T` children has lost two doors.
+- **Room `9` is combined for nothing.** Its description has no doors at any level, but
+  `descriptions` still combines it at every level: 12 of the 46 searches per level, 96 of
+  the 368. The code does not check whether a room is still useful, and on the example that
+  does not matter.
+
+The counts come from two programs in the scratch project, run on the repo's code: one
+printed the border doors of every block before and after pruning, the other counted the
+searches, the nodes and the edges.
 
 ## The answer: `fewestSteps`
 
