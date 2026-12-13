@@ -36,6 +36,10 @@ of experience with AoC in Java, Scala, Python and Rust.
 - Verify claims about Lean on the pinned toolchain before stating them. The API changes
   quickly, and memory of older versions is often wrong.
 - Separate what was tested from what was not.
+- A property measured on the input may not hold on the example, even when both reach the
+  same result. Check both, and count the steps in between, not only the end. On day 12 both
+  ended with one door per side after pruning, but the example kept the extra doors one level
+  longer, and ran 11 or 12 searches per block instead of the input's 4.
 - To measure performance without touching the repo, make a `lake` project in the scratch
   directory with `require aoc2026 from "<path to the repo>"` and a `lean_exe`, and time
   each piece wrapped in `IO.lazyPure`. Times from the interpreter (`#eval`) are not
