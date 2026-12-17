@@ -302,29 +302,99 @@ day: see "Contracting the chains" below.
 
 ### The region check
 
-An invented example shows how a loop ends up closing too early:
+The statement's first example shows how a loop ends up closing too early. Positions are
+written (column, row), counting from 0 at the top left. This is the board after part 1, as
+the statement shows it:
 
 ```text
-F----7
-|abF-J
-|cd|..
-|e@J..
-|.....
+F-7#F7
+L.....
+F..JF.
+L..7..
+F.....
+L-J#LJ
 ```
 
-The pocket `a b c d` can only be entered through `@` or `e`. If `@` chooses `-` and the walk
-goes on to `e`, only one way in is left. A loop must enter the pocket and leave it, so no
-loop can contain it any more. Yet each pocket cell still has candidates, so
-`neighboursPossible` cannot see it. The walk may then cross the rest of the board for
-hundreds of cells before closing a loop without the pocket.
+**The walk on it,** traced with the search of commit `65c2aa2`. It starts at the first
+known trace, the `F` at (0,0), goes down first, and turns right at the `L` at (0,1):
 
-The owner's rule was: after each choice, every region must have at least two openings. In
-the implementation it becomes simpler. Cells on the path already connect in both their
-directions, so the only ways into the rest of the board are the two ends of the walk: the
-cell it enters next, and the start. "Two openings" therefore means touching both ends. The
-rest of the loop is a single path between them, so all the unvisited cells must form one
-region. `reachable` checks exactly that: a search from the next cell, through connections
-that are still possible, must reach every unvisited cell and the start.
+1. At (1,1) it may choose `-` or `7`. With `-`, the next cell (2,1) can only be `J`, which
+   goes up into the `7` at (2,0) and closes a loop of six cells at once. So `7` is tried
+   next.
+2. `7` leads to (1,2), which can only be `J`, then along the `F` and `L` on the left to
+   (1,3).
+3. At (1,3) it may choose `-` or `7`. It tries `-`. The next cell, (2,3), can only be `-`,
+   since the `7` at (3,3) points at it, and that `7` takes the walk down into (3,4).
+
+After those 9 cells, counting the start, the board is:
+
+```text
+F-7#F7
+L7....
+FJ.JF.
+L--7..
+F..@..
+L-J#LJ
+```
+
+**The region in the bottom left is lost.** It holds six cells: the damaged (1,4) and (2,4),
+and the chain `F`, `L`, `-`, `J` at (0,4), (0,5), (1,5) and (2,5), whose two ends point at
+those two cells. The region touches the rest of the board only through the neighbours of
+(1,4) and (2,4): above them, (1,3) and (2,3) are now on the path, and the `-` there does
+not point down. The only opening left is `@`, at (3,4), to the right of (2,4). A loop that
+contains the region must enter it and leave it, which takes two openings. So `@` has no good
+shape:
+
+- with `L`, up and right, the region is closed off, and the walk goes on without it;
+- with `J`, up and left, the walk enters the region and cannot leave it.
+
+The mistake was `-` at (1,3), two cells before.
+
+**`neighboursPossible` cannot see it.** Every cell of the region still has a shape: (1,4)
+can be `-`, and (2,4) can be `F` or `7`. Nothing is wrong locally. Without another check,
+the trace with `L` at (3,4) goes on around the right side of the board, and comes back to
+the start after visiting 28 of the 34 cells. The six left out are that region. On the
+input, the same happened with more than 100 cells walked and more than 100 left out, as
+measured above.
+
+**From "two openings" to "one region".** The owner's rule was: after each choice, every
+region must have at least two openings. In the implementation it becomes simpler. Cells on
+the path already connect in both their directions, so the only ways into the rest of the
+board are the two ends of the walk: the cell it enters next, and the start. In the example,
+with `L` at (3,4), they are (4,4) and (0,0). The start is not on the path yet: the walk only
+comes back to it at the end, through the `7` at (2,0). So "two openings" means touching both
+ends. The rest of the loop is a single path from the next cell to the start, through every
+cell not visited yet, so all of those cells must form one region with both ends.
+`reachable` checks exactly that: a search from the next cell, through connections that are
+still possible, must reach every unvisited cell and the start. In the example:
+
+| Choice at (3,4) | Next cell | Cells reached | Cells left, `34 - 9` | Verdict |
+| --- | --- | --- | --- | --- |
+| `L` | (4,4) | 19 | 25 | rejected: the region is cut off |
+| `J` | (2,4) | 6 | 25 | rejected: only the region is reached |
+
+Both shapes fail, so the walk goes back to (1,3) and tries `7`, which is right.
+
+**The check does not catch the mistake where it is made.** After `-` at (1,3), and after the
+forced `-` at (2,3), the region can still be reached from the next cell, through (3,4), so
+both pass. It is only cut off when (3,4) must choose. A region that hangs from a single
+cell is the subject of "Bottlenecks one cell wide" below.
+
+**Why this conclusion matters.**
+
+- **It never rejects a right choice.** Every repair is one loop through every cell, so after
+  a right choice the cells left always form one region with both ends. The check is a
+  necessary condition, not a sufficient one: it can let a wrong choice through, as at
+  (1,3), but never stops the right one.
+- **It finds a wrong choice at the next choice that cuts a region,** with one search,
+  instead of when the loop closes. In the example, the mistake is undone when the walk has
+  9 cells, instead of 28. On the input, after `neighboursPossible`, loops closed too early
+  were the only failures left, 29,438 in the 3 million calls measured, each with more than
+  100 cells walked.
+- **It made the search finish,** and moved its cost. After it, wrong choices rarely survive
+  more than a few cells, and the time went into `reachable` itself, which searches the
+  whole board at every choice. That is why every section after this one is about making
+  `reachable` cheaper or calling it less.
 
 The state of the search became a `Search` with the board and a `Grid Bool` of cells on the
 path, marked when the walk enters a cell and unmarked when it fails from there. The start is
@@ -518,6 +588,40 @@ other. So the check can run on a smaller graph:
 `reachable` adds the weights of the nodes it reaches instead of counting cells, so the
 comparison with the number of cells still to visit does not change.
 
+**The graph of the statement's example.** On the board after part 1, with the walk starting
+at (0,0) and going down first, the graph has 26 nodes: the 17 damaged cells, and 9 chains.
+Here each chain is shown by its letter on its cells:
+
+```text
+SSS#AA
+s.....
+B..CD.
+B..E..
+F.....
+FFF#GG
+```
+
+| Chain | Cells | Weight | Joined to |
+| --- | --- | --- | --- |
+| `S` | (0,0), (1,0), (2,0) | 3 | (2,1) |
+| `s` | (0,1) | 1 | (1,1) |
+| `A` | (4,0), (5,0) | 2 | (4,1), (5,1) |
+| `B` | (0,2), (0,3) | 2 | (1,2), (1,3) |
+| `C` | (3,2) | 1 | (3,1), (2,2) |
+| `D` | (4,2) | 1 | (5,2), (4,3) |
+| `E` | (3,3) | 1 | (2,3), (3,4) |
+| `F` | (0,4), (0,5), (1,5), (2,5) | 4 | (1,4), (2,4) |
+| `G` | (4,5), (5,5) | 2 | (4,4), (5,4) |
+
+The weights add up to 17 + 17 = 34, the cells of the loop. Each chain is joined to the two
+damaged cells its ends point at, so a search that enters it at one end can only leave it at
+the other. `S` and `s` are the two parts of the chain through the start, explained below.
+
+In the example of "The region check", with `J` at (3,4), the search from (2,4) visits three
+nodes, (2,4), `F` and (1,4), and adds 1 + 4 + 1 = 6, the six cells of the region. Over the
+whole board, a search visits at most 26 nodes instead of 34 cells. On the input the ratio is
+much larger: 2,643 nodes for 19,016 cells.
+
 **Why it is correct.** The graph is built once, from the board that `deduceLocal` returns,
 and never updated. Two facts make that enough:
 
@@ -530,6 +634,10 @@ and never updated. Two facts make that enough:
    mark of any one of its cells, the `probeCell` of the node, tells where the whole chain
    is.
 
+   In the example, when (3,4) chooses, the chains `s`, `B` and `E` are entirely on the
+   path, and the others entirely off it. The walk entered `B` from (1,2), at the `F` end,
+   and left it at the `L` end, into (1,3).
+
 **The exception is the chain through the start.** The walk leaves the start in one
 direction, so that chain would be half walked from the very first step. The graph cuts it at
 the link from `start` to `start + first`, which the walk crosses first:
@@ -539,6 +647,12 @@ the link from `start` to `start + first`, which the walk crosses first:
 - the part from `start` back, with `start` itself, is only entered at the end of the loop,
   from its far end, with no choice left. `start` is never marked as on the path, so it is
   the `probeCell` of that part, which is therefore off the path at every check.
+
+In the example, the start is the `F` at (0,0) and the walk first steps down, so the cut is
+between (0,0) and (0,1). The part `s`, the `L` at (0,1), is walked first and is on the path
+at every check. The part `S`, the `F-7` on the top row, contains the start, so it stays off
+the path, and reaching it means reaching the start. It is joined only to (2,1), since its
+other end is the cut: the rest of the loop must end by entering it from (2,1).
 
 **The graph of the input**, built in 3 to 4 ms:
 
@@ -650,6 +764,46 @@ connected. Then, for each cell with an unknown connection:
 - **The loop rule.** A shape is ruled out if its new connections would join two cells that
   the union-find already has on the same path, unless that is the very last connection,
   closing a loop through every cell.
+
+**Examples,** on the statement's boards, each checked by calling `step` on the links that
+the board states, before any other deduction:
+
+- **The local rule, as in part 1.** On the statement's first example as given, the top-left
+  cell (0,0) is damaged. It has no neighbour above or to the left, so the only shape left is
+  `F`, and both of its connections, right and down, are fixed. On the board after part 1,
+  the local rule alone fixes nothing more.
+- **The loop rule removes a shape.** On the board after part 1, shown in "The region check",
+  the cell (1,1) is connected to the left, by the `L` at (0,1), and not up, since the `-` at
+  (1,0) does not point down. The local rule leaves `-` and `7`. But (1,1) and (2,1) are
+  already on the same path of six cells: (1,1), (0,1), (0,0), (1,0), (2,0), whose `7`
+  points down, and (2,1). With `-`, (1,1) would connect to (2,1) and close that path into a
+  loop of 6 cells, while the board has 34. So only `7` is left: down is fixed as connected,
+  and right as not connected. That is the choice the search had to try and undo.
+- **The same rule decides the region of the region check.** The cell (1,4) is connected to
+  the left, to the chain `F`, `L`, `-`, `J` at the bottom left, whose other end points at
+  (2,4). The local rule leaves `-` and `J`. `-` would join (1,4) and (2,4), already on the
+  same path of six cells, so only `J` is left, and (1,4) connects up. The search needed a
+  choice and a check to learn that. Here it is one step. The cell (4,1) works the same way:
+  `L` would close the four cells at (4,0), (5,0), (4,1) and (5,1) into a loop.
+- **Shapes left that agree.** On the large example after part 1, the cell (6,6) is not
+  connected to the right, since the `|` at (7,6) does not point left. Rows 5 to 7:
+
+  ```text
+  F..JF-.F7|
+  |F7#L..|||
+  |||F...JLJ
+  ```
+
+  The local rule leaves `|`, `7` and `J`. `J` would join (6,5) and (5,6), which are on the
+  same path of five cells: (6,5), the `-` at (5,5), the `F` at (4,5), the `L` at (4,6), and
+  (5,6). So `J` is ruled out. `|` and `7` are both left, but both connect down, so down is
+  fixed as connected. Up and left stay unknown.
+- **The last connection.** With passes in reading order over the small board after part 1,
+  the last connection is made at (2,3). Its only shape, `F`, joins it to (2,4), which is
+  already on the same path. That would close a loop, but the path has all 34 cells and 33
+  of the 34 connections are known, so it is the very last connection, and it is allowed.
+  The worklist in the repo may take the cells in another order, and make another connection
+  last.
 
 Both rules hold for any repair. So every repair agrees with every deduction, and when the
 deduction fixes every cell, that repair is **the only one**. That settles the uniqueness
