@@ -58,6 +58,24 @@ of experience with AoC in Java, Scala, Python and Rust.
   `ctor_` and `box`. Do it on a copy of the whole file: a definition that imports the
   module reuses the loops already compiled there, and does not print them. On day 9 this
   found the real causes, while the cause guessed before profiling was wrong.
+- To count how often compiled code does something, such as the directions checked per
+  shape on day 9, add a global counter to a scratch copy of the file:
+
+  ```lean
+  initialize counter : IO.Ref Nat ← IO.mkRef 0
+
+  unsafe def tickImpl (r : IO.Ref Nat) (d : Nat) : Nat :=
+    unsafeBaseIO (do r.modify (· + 1); pure d)
+
+  @[noinline, implemented_by tickImpl] def tick (_ : IO.Ref Nat) (d : Nat) : Nat := d
+  ```
+
+  A safe `def` that calls `unsafeBaseIO` is rejected by the kernel, hence `implemented_by`.
+  Pass a value of the loop through `tick`, as `let d := tick counter d`: a call whose result
+  is unused is dropped, and the count is 0 without any warning. `main` reads the counter
+  after the call. Remove the copy's `#guard`s that reach the counter: the interpreter
+  refuses with "cannot evaluate `[init]` declaration in the same module". Time the copy
+  without the counter, not this one.
 
 ## Conventions
 
