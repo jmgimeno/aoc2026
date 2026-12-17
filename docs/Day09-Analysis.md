@@ -741,6 +741,7 @@ made it about ten times faster than the search:
 | In the repo: `deduceLocal`, then `deduceGlobal` | about 26 ms, 22 of them `deduceLocal` |
 | In the repo: `deduceGlobal` alone, from the input board | about 13.5 ms |
 | `step` split into helpers | about 11.3 ms, against 13.6 ms in the same runs |
+| `record` as a recursion | about 10.9 ms, against 11.2 ms in the same runs |
 
 The whole program for day 9 went from 0.16 to 0.20 s of CPU to 0.04 to 0.06 s. On this
 computer the search took about 130 ms after `deduceLocal`, against 0.37 s for the whole
@@ -827,10 +828,31 @@ with the remaining directions, sometimes pushing to `fresh`, while the helper le
 `return none` at the first failure. Another possible cause is that the old loop carried `ok`
 and `fresh` together, which the compiler may keep in a tuple.
 
-**Not tried.** `record` still changes two `mut` variables in a `for`, `l` and `touched`,
-which is the pattern that once made the worklist 70 times slower. The old code had the same
-loop with a third variable, and the timing shows no such cost, but the IR was not read.
-Writing `record` as a recursion over the four directions, as `drain` is, was not measured.
+**`record` as a recursion.** The first split kept `record` as a `for` that changes two `mut`
+variables, `l` and `touched`. That is the pattern that once made the worklist 70 times
+slower, so it was rewritten as a recursion over the four directions, which takes `d`, `l`
+and `touched` as arguments, and timed the same way against the `for`:
+
+| `record` written as | Median | Minimum | 25th to 75th percentile |
+| --- | --- | --- | --- |
+| `for` with `mut l` and `mut touched` | 11.17 ms | 10.90 ms | 11.08 to 11.30 ms |
+| Recursion over `d` | 10.87 ms | 10.50 ms | 10.78 to 10.95 ms |
+
+Both gave the same answer, and the middle halves of the runs do not overlap. The gain is
+about 3%, far from the worklist's factor of 70. The IR of both versions, printed with
+`trace.compiler.ir.result` on a copy of the whole file, shows why:
+
+- **The `for` did not copy `l`.** It carries `l` and `touched` in a pair, but on each
+  direction it checks that the pair is unique, takes `l` out of it and frees the pair before
+  calling `connect`. So `connect` gets `l` with a single owner and updates its arrays in
+  place. In the worklist, the `inc` came before the call, and here it does not.
+- **It builds a pair for each direction.** The IR of the `for` has seven places that build
+  a `Prod.mk`, one per path through the loop body. The recursion passes `l` and `touched`
+  as separate arguments and builds a single pair, at the end. That is the likely source
+  of the 3%, inferred from the IR, not measured on its own.
+
+The recursion went into the repo. It costs two more arguments and a `termination_by`, and
+`step` calls it as `record c i options 0 l #[]`.
 
 ### In the repo
 
@@ -985,6 +1007,10 @@ could prune the search was left as an open question.
   day 9's gained 17%, probably because a helper can leave with `return` as soon as it
   knows the answer, where a flag in a shared loop keeps going. Either way, only timing
   tells.
+- **A `for` with two `mut` variables does not always copy.** Its pair can cost a little,
+  as in `record`, or a lot, as in the worklist. The IR tells which: an `inc` before the call
+  that updates the value means a copy, and a `Prod.mk` per iteration only means an
+  allocation.
 - **A flag that always goes with a non-empty array is the array.** `changed` in `step` was
   `!touched.isEmpty` in disguise.
 - **Check both kinds of hidden copies.** `{ s with f := s.f.set! … }` copies the array, and so

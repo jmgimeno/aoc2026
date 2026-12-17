@@ -387,20 +387,28 @@ def forced (options : Array (Nat × Nat)) (d : Nat) : Option Bool :=
   else if options.all fun (a, b) => a != d && b != d then some false
   else none
 
-/-- Records every unknown connection of cell `i` that all the `options` agree on, and returns
-the neighbours across them. -/
-def record (c : Ctx) (l : Links) (i : Nat) (options : Array (Nat × Nat)) :
-    Links × Array Nat := Id.run do
-  let mut l := l
-  let mut touched : Array Nat := #[]
-  for d in [0:4] do
+/-- Records every unknown connection of cell `i`, from direction `d` on, that all the
+`options` agree on, and adds the neighbours across them to `touched`.
+
+A recursion rather than a `for`. A `for` that changes `l` and `touched` carries them in a
+pair, and builds a new pair for each direction. It did not copy `l`, but it made part 2
+about 3% slower. -/
+def record (c : Ctx) (i : Nat) (options : Array (Nat × Nat)) (d : Nat) (l : Links)
+    (touched : Array Nat) : Links × Array Nat :=
+  if d < 4 then
     if l.state.get! (4 * i + d) == 0 then
-      if let some j := c.neighbour i d then
+      match c.neighbour i d with
+      | some j =>
         match forced options d with
-        | some true => l := l.connect i j d; touched := touched.push j
-        | some false => l := l.disconnect i j d; touched := touched.push j
-        | none => pure ()
-  return (l, touched)
+        | some true => record c i options (d + 1) (l.connect i j d) (touched.push j)
+        | some false => record c i options (d + 1) (l.disconnect i j d) (touched.push j)
+        | none => record c i options (d + 1) l touched
+      | none => record c i options (d + 1) l touched
+    else
+      record c i options (d + 1) l touched
+  else
+    (l, touched)
+termination_by 4 - d
 
 /-- Deduces what it can at cell `i`, which has a connection of unknown state: keeps the shapes
 that agree with what is known and do not close a loop too early, and records every connection
@@ -408,7 +416,7 @@ they all agree on. Returns `none` if no shape is left, otherwise the links and t
 across the connections that changed, which are none if nothing changed. -/
 def step (c : Ctx) (l : Links) (i : Nat) : Option (Links × Array Nat) :=
   let options := allowedShapes c l i
-  if options.isEmpty then none else some (record c l i options)
+  if options.isEmpty then none else some (record c i options 0 l #[])
 
 /-- Runs `step` on the cells of `pending` until it is empty, adding back each cell whose
 connections changed, and the neighbours across them. `none` on a contradiction.
