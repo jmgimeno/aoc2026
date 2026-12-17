@@ -740,17 +740,18 @@ made it about ten times faster than the search:
 | With a worklist, written as recursions | about 10 ms |
 | In the repo: `deduceLocal`, then `deduceGlobal` | about 26 ms, 22 of them `deduceLocal` |
 | In the repo: `deduceGlobal` alone, from the input board | about 13.5 ms |
+| `step` split into helpers | about 11.3 ms, against 13.6 ms in the same runs |
 
 The whole program for day 9 went from 0.16 to 0.20 s of CPU to 0.04 to 0.06 s. On this
 computer the search took about 130 ms after `deduceLocal`, against 0.37 s for the whole
 search on the other one, so the M4 is roughly 2.5 times faster.
 
 **First fix: `{ s with … }` copied the arrays.** `sample` showed about 90% of the time in
-`lean_copy_expand_array` and in freeing. The updates were written `{ s with edge :=
-s.edge.set! … }`. During the `set!`, `s` still holds the array, so it is shared, and the
-whole array is copied. Destructuring the structure first, `let { edge, parent, … } := s`,
-and building a new one gives each array a single owner. That alone went from 230 ms to
-15 ms.
+`lean_copy_expand_array` and in freeing. The updates were written
+`{ s with edge := s.edge.set! … }`. During the `set!`, `s` still holds the array, so it is
+shared, and the whole array is copied. Destructuring the structure first, with
+`let { edge, parent, … } := s`, and building a new one gives each array a single owner.
+That alone went from 230 ms to 15 ms.
 
 **Second fix: a `for` held a second reference.** The worklist only rechecks a cell when one
 of its connections changes. Written with `for` loops, it was 70 times slower than without
@@ -765,6 +766,71 @@ local rule, but the loop rule can change what a cell far away may do, when two p
 So when the worklist is empty, a full pass checks every undecided cell and refills it. On
 the input that takes 17,429 checks of a cell and 3 full passes. The gain over full passes
 alone was smaller than expected, 15 ms to 10 ms: most of the time is now in `step` itself.
+
+### Splitting `step` into helpers
+
+`step` is the function that the worklist and the full passes call on each undecided cell. It
+was first written as one function of about 50 lines, with three jobs mixed in its loops:
+filter the six shapes by what is known around the cell, rule out the shapes that close a
+loop too early, and record the connections that the remaining shapes agree on. The owner
+asked whether it could be split into functions that can be described and understood on
+their own. It was split into five, each with a contract that does not mention the others:
+
+- **`newNeighbours c l i a b : Option (Array Nat)`.** Whether the shape that connects
+  directions `a` and `b` fits cell `i`, looking only at the cell and its neighbours. It
+  fails if the shape wants a connection known to be absent, leaves out one known to be
+  present, points off the board or into an obstruction, or gives a neighbour a third
+  connection. Otherwise it returns the neighbours that the shape would newly connect, an
+  empty array if all its connections are already known. It is the local rule.
+- **`closesEarly c l i fresh : Bool`.** Whether connecting cell `i` to the cells in `fresh`
+  would join two cells that the union-find already has on the same path, unless that is
+  the very last connection, the one that closes the loop through all `total` cells. It
+  only reads the union-find and the counters in `Links`, not the state of any connection.
+  It is the loop rule.
+- **`allowedShapes c l i : Array (Nat × Nat)`.** The shapes, as pairs of directions, that
+  pass both rules. A shape with no new connection cannot close a loop, so `closesEarly` is
+  only asked about the others. It is a `filterMap` over `shapeDirs`.
+- **`forced options d : Option Bool`.** What the allowed shapes say about direction `d`:
+  `some true` if all of them use it, `some false` if none does, `none` if they disagree. It
+  does not see the board at all, only the list of shapes, so it is the easiest to test on
+  its own.
+- **`record c l i options : Links × Array Nat`.** For each unknown connection of cell `i`
+  with a neighbour, asks `forced` and records the answer with `Links.connect` or
+  `Links.disconnect`. It returns the new links and the neighbours across the connections
+  it fixed.
+
+`step` itself is now two lines: compute `allowedShapes`, fail if it is empty, otherwise
+`record`. The first three helpers only read `l`, so passing it to them costs no copy. Only
+`record` updates it.
+
+**One value of the result disappeared.** The old `step` returned `Links × Bool × Array Nat`,
+with a flag that said whether anything changed. Reading the code showed that the flag was set
+in exactly the two places where a neighbour was pushed to `touched`, so it always equalled
+`!touched.isEmpty`. `step` now returns `Option (Links × Array Nat)`, and `drain` and
+`fullPass` test `touched.isEmpty`.
+
+**The split was measured before it entered the repo,** since the first split of day 12's
+`combine` had been 28% slower. A copy of the file with the new `step` was built in the
+scratch project, so all the guards of day 9 ran on it. Two executables then timed one
+compiled call of `part2` each on the input, the current version and the split one,
+alternating over 40 runs of each, parsing excluded:
+
+| Version | Median | Minimum | 25th to 75th percentile |
+| --- | --- | --- | --- |
+| One `step` | 13.6 ms | 13.1 ms | 13.4 to 14.4 ms |
+| `step` split into helpers | 11.3 ms | 10.9 ms | 11.1 to 12.0 ms |
+
+Both gave the same answer. The split version is about 17% faster, the opposite of day 12.
+The cause was not checked in the IR or with `sample`, so it is a guess. The likely one is in
+`newNeighbours`: the old loop marked a failed shape with `ok := false` and still went on
+with the remaining directions, sometimes pushing to `fresh`, while the helper leaves with
+`return none` at the first failure. Another possible cause is that the old loop carried `ok`
+and `fresh` together, which the compiler may keep in a tuple.
+
+**Not tried.** `record` still changes two `mut` variables in a `for`, `l` and `touched`,
+which is the pattern that once made the worklist 70 times slower. The old code had the same
+loop with a third variable, and the timing shows no such cost, but the IR was not read.
+Writing `record` as a recursion over the four directions, as `drain` is, was not measured.
 
 ### In the repo
 
@@ -915,6 +981,12 @@ could prune the search was left as an open question.
   wrong way to fill one always closes a separate loop. Measuring the pockets explained it.
 - **A solver that only deduces proves uniqueness for free.** When it finishes, no other answer
   exists.
+- **Splitting a function can make it faster, not only slower.** Day 12's split cost 28%;
+  day 9's gained 17%, probably because a helper can leave with `return` as soon as it
+  knows the answer, where a flag in a shared loop keeps going. Either way, only timing
+  tells.
+- **A flag that always goes with a non-empty array is the array.** `changed` in `step` was
+  `!touched.isEmpty` in disguise.
 - **Check both kinds of hidden copies.** `{ s with f := s.f.set! … }` copies the array, and so
   does passing a value that a `for` loop still keeps in its tuple. `sample` shows the copies,
   and the IR shows the `inc` that causes them.

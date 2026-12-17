@@ -340,64 +340,75 @@ def Links.ofBoard (c : Ctx) : Option Links := Id.run do
           return none
   return some l
 
-/-- Deduces what it can at cell `i`, which has a connection of unknown state.
+/-- The neighbours that shape `(a, b)` at cell `i` would newly connect, or `none` if the
+shape contradicts a known connection, points off the board or into an obstruction, or gives
+a neighbour a third connection. -/
+def newNeighbours (c : Ctx) (l : Links) (i a b : Nat) : Option (Array Nat) := Id.run do
+  let mut fresh : Array Nat := #[]
+  for d in [0:4] do
+    let wanted := d == a || d == b
+    let st := l.state.get! (4 * i + d)
+    if (wanted && st == 2) || (!wanted && st == 1) then return none
+    if wanted && st == 0 then
+      match c.neighbour i d with
+      | none => return none
+      | some j => if l.degree[j]! ≥ 2 then return none else fresh := fresh.push j
+  return some fresh
 
-The shapes left are those that agree with every known connection, that do not give a
-neighbour a third connection, and that do not close a loop too early: a shape whose new
-connections would join two cells already on the same path closes a loop, and that is only
-allowed for the very last connection, when the loop goes through all `total` cells. Every
-connection that all the shapes left agree on is then recorded.
+/-- Whether connecting cell `i` to `fresh` joins two cells already on the same path, when
+that is not the very last connection, the one that closes the loop through all `total`
+cells. -/
+def closesEarly (c : Ctx) (l : Links) (i : Nat) (fresh : Array Nat) : Bool := Id.run do
+  let ri := l.root i
+  let mut roots := #[ri]
+  let mut joined := l.size[ri]!
+  let mut closes := false
+  for j in fresh do
+    let rj := l.root j
+    if roots.contains rj then
+      closes := true
+    else
+      roots := roots.push rj
+      joined := joined + l.size[rj]!
+  let last := joined == c.total && l.connected + fresh.size == c.total
+  return closes && !last
 
-Returns `none` if no shape is left, otherwise the links, whether anything changed, and the
-neighbours across the connections that changed. -/
-def step (c : Ctx) (l : Links) (i : Nat) : Option (Links × Bool × Array Nat) := Id.run do
-  let mut options : Array (Nat × Nat) := #[]
-  for (_, a, b) in shapeDirs do
-    let mut ok := true
-    let mut fresh : Array Nat := #[]
-    for d in [0:4] do
-      let wanted := d == a || d == b
-      let st := l.state.get! (4 * i + d)
-      if (wanted && st == 2) || (!wanted && st == 1) then
-        ok := false
-      else if wanted && st == 0 then
-        match c.neighbour i d with
-        | none => ok := false
-        | some j => if l.degree[j]! ≥ 2 then ok := false else fresh := fresh.push j
-    if ok && !fresh.isEmpty then
-      let ri := l.root i
-      let mut roots := #[ri]
-      let mut joined := l.size[ri]!
-      let mut closes := false
-      for j in fresh do
-        let rj := l.root j
-        if roots.contains rj then
-          closes := true
-        else
-          roots := roots.push rj
-          joined := joined + l.size[rj]!
-      let last := joined == c.total && l.connected + fresh.size == c.total
-      if closes && !last then
-        ok := false
-    if ok then
-      options := options.push (a, b)
-  if options.isEmpty then
-    return none
+/-- The shapes that cell `i` may still take, as their two directions. -/
+def allowedShapes (c : Ctx) (l : Links) (i : Nat) : Array (Nat × Nat) :=
+  shapeDirs.filterMap fun (_, a, b) =>
+    match newNeighbours c l i a b with
+    | some fresh => if fresh.isEmpty || !closesEarly c l i fresh then some (a, b) else none
+    | none => none
+
+/-- `some true` if every shape in `options` uses direction `d`, `some false` if none does,
+`none` if they disagree. -/
+def forced (options : Array (Nat × Nat)) (d : Nat) : Option Bool :=
+  if options.all fun (a, b) => a == d || b == d then some true
+  else if options.all fun (a, b) => a != d && b != d then some false
+  else none
+
+/-- Records every unknown connection of cell `i` that all the `options` agree on, and returns
+the neighbours across them. -/
+def record (c : Ctx) (l : Links) (i : Nat) (options : Array (Nat × Nat)) :
+    Links × Array Nat := Id.run do
   let mut l := l
-  let mut changed := false
   let mut touched : Array Nat := #[]
   for d in [0:4] do
     if l.state.get! (4 * i + d) == 0 then
       if let some j := c.neighbour i d then
-        if options.all fun (a, b) => a == d || b == d then
-          l := l.connect i j d
-          changed := true
-          touched := touched.push j
-        else if options.all fun (a, b) => a != d && b != d then
-          l := l.disconnect i j d
-          changed := true
-          touched := touched.push j
-  return some (l, changed, touched)
+        match forced options d with
+        | some true => l := l.connect i j d; touched := touched.push j
+        | some false => l := l.disconnect i j d; touched := touched.push j
+        | none => pure ()
+  return (l, touched)
+
+/-- Deduces what it can at cell `i`, which has a connection of unknown state: keeps the shapes
+that agree with what is known and do not close a loop too early, and records every connection
+they all agree on. Returns `none` if no shape is left, otherwise the links and the neighbours
+across the connections that changed, which are none if nothing changed. -/
+def step (c : Ctx) (l : Links) (i : Nat) : Option (Links × Array Nat) :=
+  let options := allowedShapes c l i
+  if options.isEmpty then none else some (record c l i options)
 
 /-- Runs `step` on the cells of `pending` until it is empty, adding back each cell whose
 connections changed, and the neighbours across them. `none` on a contradiction.
@@ -422,8 +433,9 @@ def drain (c : Ctx) (fuel : Nat) (l : Links) (pending : Array Nat) : Option Link
       if l.undecided i then
         match step c l i with
         | none => none
-        | some (l, changed, touched) =>
-          let pending := if changed then touched.foldl (·.push ·) (pending.push i) else pending
+        | some (l, touched) =>
+          let pending :=
+            if touched.isEmpty then pending else touched.foldl (·.push ·) (pending.push i)
           drain c fuel l pending
       else
         drain c fuel l pending
@@ -435,8 +447,9 @@ def fullPass (c : Ctx) (i : Nat) (l : Links) (pending : Array Nat) :
     if c.cells[i]! != .obstruction && l.undecided i then
       match step c l i with
       | none => none
-      | some (l, changed, touched) =>
-        let pending := if changed then touched.foldl (·.push ·) (pending.push i) else pending
+      | some (l, touched) =>
+        let pending :=
+          if touched.isEmpty then pending else touched.foldl (·.push ·) (pending.push i)
         fullPass c (i + 1) l pending
     else
       fullPass c (i + 1) l pending
