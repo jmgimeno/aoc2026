@@ -43,13 +43,15 @@ Two thirds of the cells of the loop are damaged in the input, and part 1 deduces
 
 ### From `Option Tile` to a plain `Grid Tile`
 
-The first idea was a `Grid (Option Tile)`, with `none` for the obstructions. Two problems
-came up when discussing it:
+The first idea was a `Grid (Option Tile)`, with `Tile` holding the six shapes. Two problems
+came up when discussing it. That discussion was not recorded, so this part is reconstructed
+from the finished code; even the first commit already has the final `Tile`.
 
-- `Grid.get?` already returns `none` off the board, so reading a cell would give an
-  `Option (Option Tile)`: off the board, damaged, or a tile. Correct, but easy to misread.
-- Using `none` for obstructions would leave damaged traces without a value of their own,
-  and the statement treats the two differently.
+- `Option` has two cases, but a cell has three kinds: an obstruction, which the loop never
+  enters; a damaged trace, which it must go through with an unknown shape; and a known
+  shape. Whichever of the first two gets `none`, the other has no value left.
+- `Grid.get?` already returns `none` off the board, so a read would give an
+  `Option (Option Tile)`, with two different `none`s. Correct, but easy to misread.
 
 The decision was a `Grid Tile`, with `obstruction` and `damaged` as two more constructors of
 `Tile`. Every cell has exactly one value, and the only `Option` is the one from the edge of
@@ -116,9 +118,13 @@ neighbour has been deduced, and the repeated scans carry that information furthe
 
 Whether local deduction plus the fixpoint finds everything that can be deduced locally was
 argued, not proved. A damaged neighbour could only rule out or force a connection to the
-current cell if all its own remaining shapes agreed on it. Since the six shapes are exactly
-the six pairs of directions, that happens only when the neighbour has two possible
-directions left, and then it is itself deduced, and the next scan sees it.
+current cell if all its own remaining shapes agreed on it. It learns nothing about that
+connection from the current cell, which is damaged too, so only its other three sides
+filter its shapes. Since the six shapes are exactly the six pairs of directions, they agree
+on the shared direction only when a single shape is left, and then the neighbour is itself
+deduced, and the next scan sees it. For instance, if one of its other sides is forbidden,
+three shapes are left: two that use the shared direction and one that does not. All 27
+combinations of what the other three sides say were enumerated, and none is an exception.
 
 ### The rule: a big `match` or an analysis
 
@@ -161,8 +167,7 @@ directions and that no two shapes connect the same pair.
 
 An inconsistent board would leave a cell with no shape. `deduce` returns `none` for both
 "no shape" and "several shapes", on the assumption that the input is consistent. It was
-checked: none of the 1,853 cells left after part 1 has zero candidates, and all have two or
-more.
+checked on the input: each of the 1,853 cells left after part 1 has two or more candidates.
 
 ## Part 2: one loop through every trace
 
@@ -180,20 +185,20 @@ rather than where it is used.
 `part2 board = printTime (deduceGlobal (deduceLocal board))`, with these decisions:
 
 - `deduceGlobal` receives a board where nothing more can be deduced locally.
-- The repair is assumed to be unique: the statement speaks of "the" repair. Two repairs with
-  the same print time would be possible in principle, so the assumption comes from the
-  statement, not from the total. (The deduction that later replaced the search proves it on
-  the input: see "Part 2 without a search".)
+- The repair is assumed to be unique: the statement speaks of "the" repair. Even an
+  accepted answer would not prove it, since two repairs could in principle have the same
+  print time. (The deduction that later replaced the search proves it on the input: see
+  "Part 2 without a search".)
 - `Solution.of` needs a total `part2`, so a failure panics, as `get!` did on day 8.
   Returning an `Except` was possible, since `Except` has a `ToString`, but it would print
   the answer as `ok: 662985`.
 - "Done" means no damaged trace and a single loop. Instead of trusting that by
   construction, `isSingleLoop` checks it, and `part2` panics if the check fails. Since
-  `Tests.lean` runs `part2` on the input, the check also runs on the real board. The plan is
-  to remove it once `deduceGlobal` is trusted. It was removed at the end, after every
-  version of the search had passed it on the input. Since then it runs in the guards: on
-  fixed boards, and on what `deduceGlobal` returns for the two examples. On the real input,
-  only the answer in `Tests.lean` is checked.
+  `Tests.lean` runs `part2` on the input, the check also runs on the real board. The plan
+  was to remove it once `deduceGlobal` was trusted, and it was removed at the end, after
+  every version of the search had passed it on the input. Since then it runs in the guards:
+  on fixed boards, and on what `deduceGlobal` returns for the two examples. On the real
+  input, only the answer in `Tests.lean` is checked.
 
 `isSingleLoop` checks three things: no damaged cell, every connection answered by the
 neighbour on that side, and a walk from one trace that comes back after visiting every
@@ -246,8 +251,8 @@ Classifying the 11,463 failures:
 
 - **All of them** were the walk reaching a damaged cell with no candidate. None was a tile
   not pointing back, and none was the loop closing too early.
-- **Every failing cell** was next to a choice on the path, not counting the cell the walk
-  came from, which is always next to it.
+- **Every failing cell** had a neighbour on the path where a choice had been made, other
+  than the cell the walk had just come from.
 - **In 94% of cases** that choice had been made more than 100 steps earlier.
 
 A first version of this measurement counted the previous cell as "the nearest choice". It
@@ -282,7 +287,8 @@ argument was:
 - Only the walk sets tiles, so the only chain that grows is the walk's own. The other
   chains are segments of known traces with nothing to choose inside.
 - A jump would therefore save walking time, not branches.
-- With about 15 calls per branch, the gain was at most about 15 times.
+- With about 15 calls per branch (3 million calls for about 200,000 undos), the gain was
+  at most about 15 times.
 
 It was measured anyway, on the same search, with both versions stopped after 1 million
 choices. Building the table of 1,576 open ends took 10 ms.
@@ -419,8 +425,8 @@ success there is nothing to undo. A comment in the code says so.
 | One `reachable` over the whole board | about 10 ms |
 
 The search was no longer exponential in practice. About 4,400 shapes were tried for 1,853
-damaged cells. The time was in `reachable`: 86% of its calls only confirmed that nothing had
-changed.
+damaged cells. The time was in `reachable`: 86% of its calls accepted the choice, since the
+cells left still formed one region.
 
 ### Making `reachable` cheaper: flat indices
 
@@ -494,10 +500,11 @@ edge. When the search returns from `v` to its parent `p`:
 
 Each cell and edge is visited once, so in theory it grows like `reachable`, linearly with
 the graph. In practice it keeps more state per cell, and the measurements below found it
-four to eight times slower. The probe adds one thing: it records whether each subtree contains `start`. A subtree
-cut off by `p` is fatal when it contains neither `start` nor `front`, which is the root of
-the search and so never inside a subtree. The probe is iterative, with an explicit stack of
-cells and the next edge to try, because a recursive search would nest one call per cell.
+four to eight times slower. The probe adds one thing: it records whether each subtree
+contains `start`. A subtree cut off by `p` is fatal when it contains neither `start` nor
+`front`, which is the root of the search and so never inside a subtree. The probe is
+iterative, with an explicit stack of cells and the next edge to try, because a recursive
+search would nest one call per cell.
 
 Applied on top of the current search:
 
@@ -509,14 +516,13 @@ Applied on top of the current search:
 | Calls to `walk` | 28,664 | 20,148 |
 
 - **It is sound:** it never rejected a choice of the solution, 0 of 1,853.
-- **It prunes well:** 1,531 of the 1,684 choices undone today (91%) already had such a
-  bottleneck when they were made.
+- **It prunes well:** 1,531 of the 1,684 choices undone by the current search (91%) already
+  had such a bottleneck when they were made.
 - **Its cost is the problem.** One search over the whole board took about 7.9 ms in the
   probe, four times `reachable`. It has to run on every choice, since a bottleneck appears
-  without anything being split, so `mayHaveSplit` cannot skip it. The estimate for
-  replacing `reachable` with it, about 2,300 searches against about 2,970, was at best a
-  small gain, perhaps 20%, after making it as cheap as `reachable`. That estimate was not
-  measured.
+  without anything being split, so `mayHaveSplit` cannot skip it. Replacing `reachable`
+  with it would mean about 2,300 searches instead of 2,970. Even if it were made as cheap
+  as `reachable`, the gain would be about 20% at best. That estimate was not measured.
 
 The conclusion: with the current checks, the search almost never goes wrong. The time is in
 the checks, not in the branches. The day was left at about 3.1 s, to be revisited with a
@@ -526,8 +532,8 @@ profiler.
 
 On macOS, `sample <pid> <seconds>` records the call stacks of a running program, and its
 "top of stack" summary shows where the time goes. It was run on the compiled program while
-it solved day 9. Two runtime threads that only wait aside, about 1,450 samples of the main
-thread split like this:
+it solved day 9. Leaving aside two runtime threads that only wait, the main thread's 1,450
+or so samples split like this:
 
 | Where | Samples | Share |
 | --- | --- | --- |
@@ -739,10 +745,10 @@ about 0.37 s.
 
 ### The claim
 
-After day 9 was solved, the owner found this claim on the forums: the same approach as part
-1, repeated scans with local deductions, plus a disjoint set (union-find) to know which
-strings of cells are already connected, so as never to join them into a small loop, was
-enough to solve part 2 without any backtracking.
+After day 9 was solved, the owner found a claim on the forums: part 2 needs no
+backtracking. Part 1's approach, repeated scans with local deductions, is enough if a
+disjoint set (union-find) also records which cells are already joined into one path, so
+that two ends of the same path are never joined into a small loop.
 
 That explained why the search had needed so much work. The search grows **a single path**
 from one start, and can only close a loop by coming back to it, so a rule against small
@@ -897,9 +903,12 @@ made it about ten times faster than the search:
 | `step` split into helpers | about 11.3 ms, against 13.6 ms in the same runs |
 | `record` as a recursion | about 10.9 ms, against 11.2 ms in the same runs |
 
-The whole program for day 9 went from 0.16 to 0.20 s of CPU to 0.04 to 0.06 s. On this
-computer the search took about 130 ms after `deduceLocal`, against 0.37 s for the whole
-search on the other one, so the M4 is roughly 2.5 times faster.
+The whole program for day 9 went from between 0.16 and 0.20 s of CPU to between 0.04 and
+0.06 s. To compare the two computers, the search of commit `65c2aa2` was timed again on the
+M4, over 20 runs. Alone, after `deduceLocal`, it took about 135 ms, against about 0.25 s on
+the other computer (see "Contracting the chains"). With parsing and both parts it took
+about 180 ms, against about 0.37 s. So the M4 is roughly twice as fast. The older times
+come from other runs, measured in their own way, so the factor is only a rough one.
 
 **First fix: `{ s with … }` copied the arrays.** `sample` showed about 90% of the time in
 `lean_copy_expand_array` and in freeing. The updates were written
@@ -916,11 +925,12 @@ early `return`, so Lean carried them in a tuple, and the tuple still held the st
 `step` received it. Rewriting the loops as recursive functions, `drain`, `fullPass` and
 `settle`, that take the state as an argument removed the copies.
 
-**The worklist still needs full passes.** A change only affects its neighbours for the
-local rule, but the loop rule can change what a cell far away may do, when two paths merge.
-So when the worklist is empty, a full pass checks every undecided cell and refills it. On
-the input that takes 17,429 checks of a cell and 3 full passes. The gain over full passes
-alone was smaller than expected, 15 ms to 10 ms: most of the time is now in `step` itself.
+**The worklist still needs full passes.** For the local rule, a change only affects the
+cell's neighbours. The loop rule can change what a cell far away may do, when two paths
+merge. So when the worklist is empty, a full pass checks every undecided cell and refills
+it. On the input that takes 17,429 checks of a cell and 3 full passes. The gain over full
+passes alone was smaller than expected, 15 ms to 10 ms: most of the time is now in `step`
+itself.
 
 ### Splitting `step` into helpers
 
@@ -1072,7 +1082,7 @@ What is true:
   - Subtracting gives `#L = #7`, and then `#F = #J`.
 
   The argument holds for any set of closed loops.
-- **For a single simple loop, the turns one way minus the turns the other way are 4.** So
+- **For a single simple loop, the turns one way minus the turns the other way is 4.** So
   there are `4 + 2 · (reflex corners)` corners. That is even, but not a multiple of 4. For
   `largeRepairedPart2`, this gives 23 reflex corners, derived from the formula, not
   counted.
@@ -1093,8 +1103,10 @@ could prune the search was left as an open question.
   left `part2`), and `part2` on all examples, including already-complete boards.
 - **On the input:** `isSingleLoop` accepted the repaired board with every version of the
   search, while `part2` ran it, and `Tests.lean` checks both answers. The check was removed
-  from `part2` at the end. Now two guards apply it to what `deduceGlobal` returns for the
-  examples, and the real input is only checked through its answer.
+  from `part2` at the end. Removing it left the program's CPU time at 0.35 to 0.36 s, so
+  its cost was below what three runs can tell apart. Now two guards apply it to what
+  `deduceGlobal` returns for the examples, and the real input is only checked through its
+  answer.
 - **Every optimization** was checked to keep the same search: the same shapes tried and the
   same rejections, not only the same answer.
 
@@ -1105,11 +1117,10 @@ could prune the search was left as an open question.
   the regions between checks could remove most of what is left. The deduction that replaced
   the search keeps a union-find of the paths, updated with each connection, which is a form
   of this idea.
-- **The articulation rule on the contracted graph.** It pruned 91% of the undone choices,
-  but cost four times a search over cells. On the contracted graph its cost would drop like
-  that of `reachable`, so the balance measured above may have changed. Not measured. It was
-  measured afterwards, in "Bottlenecks one cell wide, again": four times slower, and not
-  adopted. Optimizing that prototype was not tried.
+- **Optimizing the articulation rule on the contracted graph.** The rule pruned 91% of the
+  undone choices. It was tried on the contracted graph in "Bottlenecks one cell wide,
+  again", where the search was four times slower, and not adopted. Profiling and optimizing
+  that prototype was not tried.
 - **More compact arrays.** After the profile, the search over cells cost about 59 ns per
   cell. `onPath` is still an `Array Bool`, and the cells are boxed tiles. Moving both to
   `ByteArray`s would change `Search` and the board, and its gain was not measured, neither
@@ -1133,9 +1144,6 @@ could prune the search was left as an open question.
 - **An explicit stack.** It was not needed: the recursion, about 19,016 levels deep, did
   not overflow in compiled code. The interpreter, which runs the guards, was only tested on
   the small examples.
-- **Removing the `isSingleLoop` check** from `part2`, and measuring its cost. It was
-  removed at the end. The program's CPU time stayed at 0.35 to 0.36 s, so its cost is below
-  what three runs can tell apart.
 
 ## What carries over
 
@@ -1150,7 +1158,7 @@ could prune the search was left as an open question.
   sets. Over shapes, one filter carries both.
 - **When a search does not finish, measure before adding ideas.** Where failures happen,
   and how far from the choice that caused them, pointed to each check in turn. The chain
-  idea was measured before being built, and dropped for 4%.
+  idea was estimated before it was built, then measured, and dropped for 4%.
 - **An idea that does not help one bottleneck may fit the next.** Chains saved nothing on
   the walk, where the cost was in the choices. Once the cost moved to the region check, the
   same chains made it ten times cheaper.
