@@ -822,11 +822,38 @@ alternating over 40 runs of each, parsing excluded:
 | `step` split into helpers | 11.3 ms | 10.9 ms | 11.1 to 12.0 ms |
 
 Both gave the same answer. The split version is about 17% faster, the opposite of day 12.
-The cause was not checked in the IR or with `sample`, so it is a guess. The likely one is in
-`newNeighbours`: the old loop marked a failed shape with `ok := false` and still went on
-with the remaining directions, sometimes pushing to `fresh`, while the helper leaves with
-`return none` at the first failure. Another possible cause is that the old loop carried `ok`
-and `fresh` together, which the compiler may keep in a tuple.
+
+**Where the gain came from.** Two causes were possible: the old loop over the directions
+marked a failed shape with `ok := false` and went on with the remaining directions, while
+`newNeighbours` leaves with `return none` at the first failure; and the old loop carried
+`ok` and `fresh` together in a pair. The IR of both, printed with `trace.compiler.ir.result`
+on a copy of the whole file, rules out the second:
+
+- **Old loop:** every failure jumps back to the top of the loop, so each shape always goes
+  through the four directions.
+- **`newNeighbours`:** every failure ends in a `ret`, which leaves the loop.
+- **Both** build a new pair on every direction: `(ok, fresh)` in the old one, and the
+  marker of the early return with `fresh` in the new one. The pairs are not the difference.
+
+To isolate the early exit, the old `step` got a single change, a `break` after each
+`ok := false`, and the three versions were timed in alternation, 40 runs each. That run was
+slower overall than the one above, so only its differences are comparable:
+
+| Version | Median | 25th to 75th percentile |
+| --- | --- | --- |
+| One `step` | 14.92 ms | 14.85 to 15.03 ms |
+| One `step`, with `break` after each `ok := false` | 12.71 ms | 12.65 to 12.78 ms |
+| `step` split into helpers | 12.60 ms | 12.51 to 12.69 ms |
+
+The `break` alone gives 2.21 ms of the 2.32 ms. The remaining 0.11 ms is within the noise,
+since the middle halves of the last two rows overlap, so `filterMap` in place of the outer
+loop, and the rest of the split, cost nothing and gain nothing measurable.
+
+A counter in copies of both versions gave the work saved on the input. Both try 104,574
+shapes, 6 for each of the 17,429 checks of a cell. The old loop checks 418,296 directions,
+4 per shape. With the early exit it checks 279,754, 2.68 per shape, a third fewer. How the
+2.2 ms divides between the reads of the state and the lookups of neighbours that were
+skipped was not measured.
 
 **`record` as a recursion.** The first split kept `record` as a `for` that changes two `mut`
 variables, `l` and `touched`. That is the pattern that once made the worklist 70 times
@@ -1004,9 +1031,10 @@ could prune the search was left as an open question.
 - **A solver that only deduces proves uniqueness for free.** When it finishes, no other answer
   exists.
 - **Splitting a function can make it faster, not only slower.** Day 12's split cost 28%;
-  day 9's gained 17%, probably because a helper can leave with `return` as soon as it
-  knows the answer, where a flag in a shared loop keeps going. Either way, only timing
-  tells.
+  day 9's gained 17%. The gain came from the early exit, not from the split: a helper
+  leaves with `return` as soon as it knows the answer, where a flag in a shared loop kept
+  going, and a `break` in the old loop gave almost the same time. Either way, only timing
+  tells, and only an experiment that changes one thing tells why.
 - **A `for` with two `mut` variables does not always copy.** Its pair can cost a little,
   as in `record`, or a lot, as in the worklist. The IR tells which: an `inc` before the call
   that updates the value means a copy, and a `Prod.mk` per iteration only means an

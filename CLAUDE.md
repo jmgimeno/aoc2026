@@ -104,10 +104,12 @@ of experience with AoC in Java, Scala, Python and Rust.
   and write one function per step, so the main function reads as a summary of the method,
   as day 12's `Block` does for `combine`. Time the code before and after: the first split of
   `combine` was 28% slower, and the answers did not show it. A split can also be faster:
-  day 9's `step` became five helpers, and part 2 went from 13.6 ms to 11.3 ms, probably
-  because `newNeighbours` leaves with `return none` at the first failure, where the old loop
-  set a flag and went on. The cause was not checked in the IR. The split also showed that
-  `step` returned a `changed` flag that was always `!touched.isEmpty`, so it was dropped.
+  day 9's `step` became five helpers, and part 2 went from 13.6 ms to 11.3 ms. The gain came
+  from `newNeighbours` leaving with `return none` at the first failure, where the old loop
+  set a flag and checked the remaining directions: a `break` in the old loop gave 95% of it,
+  and checked a third fewer directions. So an early exit is worth looking for in any loop
+  that sets a flag, split or not. The split also showed that `step` returned a `changed`
+  flag that was always `!touched.isEmpty`, so it was dropped.
 - When a signature uses `Nat` for different things, name the kind that is not a count or a
   size with an `abbrev`, as day 12's `Node`. It costs nothing at runtime. The pitfall about
   dot notation through an `abbrev` only matters if methods are called on it.
