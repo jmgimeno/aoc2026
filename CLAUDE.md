@@ -102,6 +102,16 @@ of experience with AoC in Java, Scala, Python and Rust.
 - In those notes, quote only what the explanation needs: counts and statistics of the input,
   single rules when the argument is about them, never the input or a large part of it.
   Plots derived from the input are shifted so that they do not show real positions.
+- Give each argument in those notes a concrete example: the owner finds the reasoning hard
+  to follow without one. Prefer the statement's boards, which can be shown, to invented
+  ones, and take every example from a run of the code, not from reasoning about it. If the
+  code is no longer in the repo, copy it from its commit into the scratch project under
+  another `namespace`. On day 9, the region check was explained with an invented fragment
+  that had no repair at all once completed, and was replaced by a trace on the statement's
+  example. Take the counts in an example from the trace too: two counts of cells walked,
+  first written by hand, were wrong. Check a general claim on the traces before writing
+  it: "the local rule alone only fixes a connection when one shape is left" was false on
+  the first board tried.
 - Other notes explore a single topic, such as `docs/Day04-FFT.md`. Write those only when the
   owner asks for them.
 - Proofs about a day go in `DayNNVerified.lean`, which imports `DayNN.lean` and does not
