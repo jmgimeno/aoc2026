@@ -138,7 +138,11 @@ of experience with AoC in Java, Scala, Python and Rust.
   tuple, and the tuple may still hold a value when it is passed to a function. That value is
   then shared, and every update inside the function copies it. On day 9 a worklist written
   this way was 70 times slower. The IR shows an `inc` just before the call. Write the loop as
-  a recursive function that takes the value as an argument.
+  a recursive function that takes the value as an argument. Not every such loop copies:
+  day 9's `record` changed `l` and `touched` in a `for`, and its IR took `l` out of the tuple
+  and freed the tuple before calling `connect`. It only built a new `Prod.mk` on each
+  iteration, and the recursion was 3% faster, not 70 times. In the IR, an `inc` before the
+  call means a copy, and a `Prod.mk` alone means an allocation.
 - Calling `pop?` on a `mut` heap inside a loop, as `let some (e, rest) := heap.pop? | break`,
   copies the heap's array on every call: the `| break` branch keeps `heap` alive. Move it out
   first: `let h := heap; heap := {}; let some (e, rest) := h.pop? | break`. On day 10 the
