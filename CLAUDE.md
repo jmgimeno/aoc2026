@@ -112,6 +112,17 @@ of experience with AoC in Java, Scala, Python and Rust.
   first written by hand, were wrong. Check a general claim on the traces before writing
   it: "the local rule alone only fixes a connection when one shape is left" was false on
   the first board tried.
+- When a note grows over several sessions, reread it whole before calling it done. A
+  review of day 9's analysis found 14 passages to fix:
+  - A reconstructed section, written without the discussion it describes, had two bullets
+    that gave `none` two different meanings. Mark such a section as reconstructed.
+  - "Not tried" still listed work done later ("Not measured. It was measured
+    afterwards"). When later work does an item, rewrite it or move it.
+  - A comparison of two computers set the search alone on one against the whole day on
+    the other, and gave 2.5 times instead of about 2. Compare the same work, and time it
+    again if needed.
+  - An argument skipped a step that the reader needed. Before adding the step, check
+    every case of the claim with a script. On day 9 that took 27 cases.
 - Other notes explore a single topic, such as `docs/Day04-FFT.md`. Write those only when the
   owner asks for them.
 - Proofs about a day go in `DayNNVerified.lean`, which imports `DayNN.lean` and does not
