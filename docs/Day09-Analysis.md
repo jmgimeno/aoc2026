@@ -117,14 +117,62 @@ deduction as a whole is not: a cell learns from a damaged neighbour only once th
 neighbour has been deduced, and the repeated scans carry that information further away.
 
 Whether local deduction plus the fixpoint finds everything that can be deduced locally was
-argued, not proved. A damaged neighbour could only rule out or force a connection to the
-current cell if all its own remaining shapes agreed on it. It learns nothing about that
-connection from the current cell, which is damaged too, so only its other three sides
-filter its shapes. Since the six shapes are exactly the six pairs of directions, they agree
-on the shared direction only when a single shape is left, and then the neighbour is itself
-deduced, and the next scan sees it. For instance, if one of its other sides is forbidden,
-three shapes are left: two that use the shared direction and one that does not. All 27
-combinations of what the other three sides say were enumerated, and none is an exception.
+argued, not proved. The argument has three steps. The examples come from a trace of the
+code on the statement's first board as given, before any scan, with positions written
+(column, row), counting from 0 at the top left:
+
+```text
+...#..
+......
+F...F.
+L..7..
+......
+...#..
+```
+
+**1. A damaged cell tells a damaged neighbour nothing.** `neighbourSays` answers `none` for
+a damaged cell, so a damaged neighbour of the current cell knows nothing about the
+connection between them, and only its other three sides filter its shapes. The cell (1,0)
+has three damaged neighbours, (0,0), (2,0) and (1,1), and each of them sees its side
+towards (1,0) as unknown.
+
+**2. A neighbour's shapes agree on the shared side only when one shape is left.** The
+neighbour could only rule out or force its connection to the current cell if all its
+remaining shapes agreed on it. Since the six shapes are exactly the six pairs of
+directions, that happens only when a single shape is left. All 27 combinations of what its
+other three sides say were enumerated with a script:
+
+| The neighbour's other sides | Combinations | Shapes left | Agree on the shared side | Example on this board |
+| --- | --- | --- | --- | --- |
+| nothing known | 1 | 6 | no | (1,1), below (1,0) |
+| one forbidden | 3 | 3 | no | (1,0), right of (0,0): `-`, `F`, `7` |
+| one required | 3 | 3 | no | (1,2), below (1,1): `-`, `7`, `J` |
+| one required, one forbidden | 6 | 2 | no | (3,4), right of (2,4): `L`, `J` |
+| two forbidden | 3 | 1 | yes, they connect | (0,0), left of (1,0): `F` |
+| one required, two forbidden | 3 | 1 | yes, they connect | — |
+| two required, the third forbidden or not | 6 | 1 | yes, they do not | — |
+| all three forbidden, or all three required | 2 | 0 | the board is inconsistent | — |
+
+In the examples:
+
+- (1,0), seen from (0,0), only knows that up is off the board. `-` and `7` connect left, to
+  (0,0), and `F` does not.
+- (1,2), seen from (1,1), only knows that the `F` at (0,2) points at it. Only `J` connects
+  up, to (1,1).
+- (3,4), seen from (2,4), must connect up, to the `7` at (3,3), and cannot connect down,
+  into the obstruction at (3,5). `J` connects left, to (2,4), and `L` does not.
+- (0,0), seen from (1,0), has the edge of the board above and to its left, so only `F` is
+  left, and it connects right, to (1,0). (2,0) is the same with the obstruction at (3,0):
+  only `7` is left, and it connects left.
+
+The last three rows occur on this board neither at the start nor after part 1.
+
+**3. A single shape left means the neighbour is deduced itself, and a scan sees it.** Both
+(0,0) and (2,0) are deduced in the first scan, which goes row by row: (0,0) before (1,0),
+and (2,0) after it. So when the first scan reaches (1,0), it already knows the `F` on the
+left, but the right side is still unknown, and `-` and `7` are left. In the second scan the
+`7` on the right is known too, and (1,0) becomes `-`. A neighbour deduced earlier in
+reading order is seen in the same scan, and one deduced later only in the next.
 
 ### The rule: a big `match` or an analysis
 
