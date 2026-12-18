@@ -914,12 +914,60 @@ path ends in a different way. Outside the pocket every cell is known, so the pat
 known, and if two of the ends belong to the same path, the pairing that joins them closes a
 small loop. The union-find sees that at once, and the other pairing is forced.
 
+The statement's boards have no 2 × 2 pocket, so this 4 × 4 board was made for the example.
+An enumeration of the six loops through every cell of a 4 × 4 grid found two whose centre
+square is filled by a pairing, and this is one of them. Part 1 deduces nothing on it. Its
+damaged board on the left, and the repair the code finds on the right:
+
+```text
+F--7    F--7
+L..J    L7FJ
+F..7    FJL7
+L--J    L--J
+```
+
+Positions are (column, row), from 0 at the top left. The top path, from the `L` at (0,1)
+round to the `J` at (3,1), enters the square at (1,1) and (2,1). The bottom path enters it
+at (1,2) and (2,2). At (1,1), the local rule leaves `-` and `7`. With `-`, (1,1) would
+connect to (2,1), and the union-find already has both on one path of 8 cells: the six
+known traces of the top path and the two cells they point at. That would close a loop of 8
+cells on a board of 16, so `-` is ruled out, and `7` is left. The local rule does the rest
+in the same pass: (2,1) becomes `F`, (1,2) `J`, and (2,2) `L`.
+
 **The bigger pockets work the same way.** A pocket's possible fillings differ in which of
 the ends entering it they join, and in how they route the paths inside it. The pockets are
 thin, a few cells wide, so the routing is mostly forced by the local rule once the joins are
 known. The input has a single repair, so every wrong set of joins must break the only global
 rule, the single loop. A wrong join therefore makes a separate loop, and that loop is what
 the union-find detects.
+
+The statement's large example, after part 1, has two pockets: one of 23 cells with 20 path
+ends, and one of 9 cells with 8 path ends, in columns 0 to 2 of rows 2 to 5:
+
+```text
+F7F-.....7
+|||F..|L..
+..||FJL-..
+...LJF-..J
+L..7#L..-7
+F..JF-.F7|
+|F7#L..|||
+|||F...JLJ
+||||..---7
+LJLJL----J
+```
+
+In a trace of full passes in reading order, the loop rule decides the 9-cell pocket at
+three cells, and the local rule does the rest:
+
+- At (0,2), `L` would join (0,2) to (1,2), which are on one path of 6 cells, through the
+  `F7` at the top left. So (0,2) is `|`.
+- At (1,3), `|` would join (1,3) to (1,4), on one path of 10 cells. So (1,3) is `L`.
+- At (2,4), `F` would join (2,4) to (2,5), on one path of 4 cells, through the `7` and the
+  `J` to their right. So (2,4) is `-`.
+
+The local rule fixes the other cells: (1,2) and (0,3) can only be `|`, (2,3) only `J`, and
+(1,5) only `-`.
 
 **The condition: some pocket can always be decided.** A wrong join is only visible if its
 loop runs through cells already decided. If it runs through a second pocket that is still
@@ -928,6 +976,25 @@ at every moment, some pocket has wrong joins that close a loop through what is a
 known. It would get stuck on a cycle: two pockets, each wrong only in combination with how
 the other is filled. The 10 full passes show that decisions do depend on each other, in
 waves, but on this input there is never such a cycle.
+
+Two cells of the large example show a wrong join that only became visible through cells
+decided earlier:
+
+- **(1,3), in the same pass.** Its path of 10 cells was not on the board that part 1 left.
+  It runs from (1,3) up through (1,2), round the `F7` at the top left, and down through
+  (0,2) and (0,3) to the `L` at (0,4), which points at (1,4). Two of its connections, down
+  from (0,2) and down from (1,2), were fixed a few cells earlier in the same pass.
+- **(8,1), one pass later.** At the start, it allows `-`, `7` and `J`. `-` would join
+  (7,1) and (9,1), which are then still on different paths. In the first pass, the loop
+  rule at (4,1) connects it up to (4,0). In the second, the local rule fills the top row
+  from there: (4,0) becomes `7`, (5,0) `F`, (6,0) `7`, (7,0) `F` and (8,0) `-`. Now (7,1)
+  and (9,1) are on one path of 6 cells through the top row, `-` would close it, and
+  (8,1) becomes `7`.
+
+Both examples depend on cells of the same pocket. Neither board shows a dependency between
+two pockets, or a cycle of them: on both, two passes decide everything. Of the boards the
+guards give `deduceGlobal`, the only one where it gives up is the 4 × 4 board of damaged
+cells, which has several repairs, so it is not an example of a cycle either.
 
 Why the input has that property was not checked. The likely reason is that the puzzle was
 generated so that this kind of deduction solves it: removing traces only while the board
