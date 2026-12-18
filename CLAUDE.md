@@ -111,7 +111,11 @@ of experience with AoC in Java, Scala, Python and Rust.
   example. Take the counts in an example from the trace too: two counts of cells walked,
   first written by hand, were wrong. Check a general claim on the traces before writing
   it: "the local rule alone only fixes a connection when one shape is left" was false on
-  the first board tried.
+  the first board tried. A trace made only to illustrate a claim can also correct it: on
+  day 9, "the next scan sees it" was only true for neighbours later in reading order.
+  When a script checks all the cases of a claim, show them as a table, one row per kind
+  of case, with an example from the trace and a dash where the board has none, rather
+  than "all 27 cases were checked".
 - When a note grows over several sessions, reread it whole before calling it done. A
   review of day 9's analysis found 14 passages to fix:
   - A reconstructed section, written without the discussion it describes, had two bullets
