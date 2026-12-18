@@ -33,6 +33,8 @@ of experience with AoC in Java, Scala, Python and Rust.
   it touched: a replacement can swallow a line break or make a line longer. On day 12 two
   paragraphs of the analysis had lines of 170 and 102 characters. Count characters with
   Python, not with `awk`, which on macOS counts bytes and makes `×` or `·` look longer.
+  A reflowed line inside a list item must not start with a number and a period, such as
+  `1.`: Markdown reads it as a nested list.
 - Verify claims about Lean on the pinned toolchain before stating them. The API changes
   quickly, and memory of older versions is often wrong.
 - Separate what was tested from what was not.
@@ -115,7 +117,12 @@ of experience with AoC in Java, Scala, Python and Rust.
   day 9, "the next scan sees it" was only true for neighbours later in reading order.
   When a script checks all the cases of a claim, show them as a table, one row per kind
   of case, with an example from the trace and a dash where the board has none, rather
-  than "all 27 cases were checked".
+  than "all 27 cases were checked". When no statement board has the case, find the
+  smallest board that does by enumeration, trace it, and say it was made: day 9's 2 × 2
+  pocket came from the six loops through a 4 × 4 grid. Say what the examples do not show,
+  so they do not stand for the general claim: day 9's boards had no dependency between
+  pockets. Take from the trace which facts were deduced and which were on the board: a
+  draft called a connection deduced that the board already had.
 - When a note grows over several sessions, reread it whole before calling it done. A
   review of day 9's analysis found 14 passages to fix:
   - A reconstructed section, written without the discussion it describes, had two bullets
